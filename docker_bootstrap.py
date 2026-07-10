@@ -37,9 +37,12 @@ def session_file_valid():
 
 def telegram_client_ready():
     try:
-        from tg_client import ensure_client_ready, run_async_in_thread
+        from tg_client import close_client, ensure_client_ready, run_async_in_thread
 
-        ready, error = run_async_in_thread(ensure_client_ready(interactive=False, force_recreate=True))
+        try:
+            ready, error = run_async_in_thread(ensure_client_ready(interactive=False, force_recreate=True))
+        finally:
+            run_async_in_thread(close_client())
         return ready, error
     except Exception as exc:
         return False, f"Telegram 客户端预检查异常: {exc}"

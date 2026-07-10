@@ -136,6 +136,17 @@ async def init_client(interactive=False):
     return False
 
 
+async def close_client():
+    global client
+
+    async with client_lock:
+        if client is not None:
+            try:
+                await client.disconnect()
+            finally:
+                client = None
+
+
 def should_retry(exc):
     if isinstance(exc, (ConnectionError, TimeoutError, asyncio.TimeoutError, OSError)):
         return True
