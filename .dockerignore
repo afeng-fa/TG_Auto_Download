@@ -2,6 +2,8 @@
 venv/
 __pycache__/
 *.pyc
+*.tar.gz
+.git/
 .DS_Store
 .mimocode/
 session.session

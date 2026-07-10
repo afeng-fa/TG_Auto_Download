@@ -3,7 +3,13 @@ import os
 import subprocess
 import sys
 import time
-from telegram_config import get_config_file_path, get_session_file_path, load_telegram_config
+from telegram_config import (
+    get_config_file_path,
+    get_session_login_lock_path,
+    get_session_file_path,
+    inspect_session_sqlite,
+    load_telegram_config,
+)
 
 
 BOOTSTRAP_RETRY_SECONDS = int(os.getenv("BOOTSTRAP_RETRY_SECONDS", "15"))
@@ -24,11 +30,35 @@ def config_file_ready():
     return bool(config and config.get("api_id") and config.get("api_hash"))
 
 
+def session_file_valid():
+    session_info = inspect_session_sqlite(get_session_file_path())
+    return bool(session_info.get("exists") and session_info.get("is_sqlite") and session_info.get("can_open"))
+
+
+def telegram_client_ready():
+    try:
+        from tg_client import ensure_client_ready, run_async_in_thread
+
+        ready, error = run_async_in_thread(ensure_client_ready(interactive=False, force_recreate=True))
+        return ready, error
+    except Exception as exc:
+        return False, f"Telegram 客户端预检查异常: {exc}"
+
+
+def interactive_login_in_progress():
+    return os.path.exists(get_session_login_lock_path())
+
+
 def wait_for_prerequisites():
     config_path = get_config_file_path()
     session_file = get_session_file_path()
 
     while True:
+        login_in_progress = interactive_login_in_progress()
+        ready, error = (False, None)
+        if config_file_ready() and session_file_ready() and session_file_valid() and not login_in_progress:
+            ready, error = telegram_client_ready()
+
         if not config_file_ready():
             log(f"未检测到 Telegram API 配置文件：{config_path}")
             log("请手动进入当前容器执行一次交互初始化：")
@@ -45,13 +75,35 @@ def wait_for_prerequisites():
             time.sleep(BOOTSTRAP_RETRY_SECONDS)
             continue
 
-        log(f"检测到 Telegram 配置和 session 文件，开始启动 Web 服务。")
+        if login_in_progress:
+            log("检测到交互登录正在进行，等待 session 完成授权并写入。")
+            time.sleep(BOOTSTRAP_RETRY_SECONDS)
+            continue
+
+        if not session_file_valid():
+            log(f"session 文件存在，但不是可读的 Telethon SQLite 会话：{session_file}")
+            log("请重新执行交互登录以覆盖旧文件：")
+            log(f"docker exec -it {CONTAINER_NAME} python generate_session.py")
+            time.sleep(BOOTSTRAP_RETRY_SECONDS)
+            continue
+
+        if not ready:
+            log(f"Telegram 会话预检查未通过：{error}")
+            log("请确认 session 已完成授权；如果刚执行完登录，等待几秒后容器会自动重试。")
+            time.sleep(BOOTSTRAP_RETRY_SECONDS)
+            continue
+
+        log("检测到 Telegram 配置和 session 文件，开始启动 Web 服务。")
         return
 
 
 def run_web_service():
     while True:
-        process = subprocess.run([sys.executable, "main.py"], check=False)
+        process = subprocess.run([sys.executable, "main.py"], check=False, capture_output=True, text=True)
+        if process.stdout:
+            print(process.stdout, end="", flush=True)
+        if process.stderr:
+            print(process.stderr, end="", file=sys.stderr, flush=True)
         if process.returncode == 0:
             return 0
 

@@ -556,9 +556,9 @@ if __name__ == "__main__":
     
     if not DEBUG_MOCK_MODE:
         print("正在初始化 Telegram 客户端...")
-        from tg_client import run_async_in_thread
-        initialized = run_async_in_thread(init_client(interactive=False))
+        from tg_client import ensure_client_ready, run_async_in_thread
+        initialized, init_error = run_async_in_thread(ensure_client_ready(interactive=False))
         if not initialized:
-            raise SystemExit("Telegram 客户端初始化失败，请先运行 generate_session.py 生成并挂载 session 文件。")
+            raise SystemExit(init_error or "Telegram 客户端初始化失败，请先运行 generate_session.py 生成并挂载 session 文件。")
         
     app.run(host="0.0.0.0", port=port, debug=False)

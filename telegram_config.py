@@ -1,10 +1,54 @@
 import json
 import os
+import sqlite3
 
 
 CONTAINER_SESSION_FILE = "/app/session/session.session"
 LOCAL_SESSION_FILE = "session/session.session"
 DEFAULT_CONFIG_FILE_NAME = "telegram_config.json"
+SESSION_LOGIN_LOCK_FILE_NAME = ".session_login_in_progress"
+
+
+def inspect_session_sqlite(path=None):
+    session_path = os.path.abspath(path or get_session_file_path())
+    if not os.path.isfile(session_path):
+        return {
+            "path": session_path,
+            "exists": False,
+            "is_sqlite": False,
+            "can_open": False,
+        }
+
+    try:
+        with open(session_path, "rb") as f:
+            header = f.read(16)
+        if not header.startswith(b"SQLite format 3\x00"):
+            return {
+                "path": session_path,
+                "exists": True,
+                "is_sqlite": False,
+                "can_open": False,
+            }
+
+        conn = sqlite3.connect(f"file:{session_path}?mode=ro", uri=True)
+        try:
+            conn.execute("select name from sqlite_master where type='table' limit 1")
+        finally:
+            conn.close()
+
+        return {
+            "path": session_path,
+            "exists": True,
+            "is_sqlite": True,
+            "can_open": True,
+        }
+    except Exception:
+        return {
+            "path": session_path,
+            "exists": True,
+            "is_sqlite": True,
+            "can_open": False,
+        }
 
 
 def get_session_file_path():
@@ -22,6 +66,28 @@ def ensure_session_dir():
     if session_dir:
         os.makedirs(session_dir, exist_ok=True)
     return session_path
+
+
+def get_session_dir():
+    session_path = ensure_session_dir()
+    return os.path.dirname(session_path) or "."
+
+
+def get_session_login_lock_path():
+    return os.path.join(get_session_dir(), SESSION_LOGIN_LOCK_FILE_NAME)
+
+
+def get_temp_session_file_path():
+    session_path = ensure_session_dir()
+    session_dir = os.path.dirname(session_path) or "."
+    session_name = os.path.basename(session_path)
+
+    if session_name.endswith(".session"):
+        temp_name = f"{session_name[:-8]}.tmp.session"
+    else:
+        temp_name = f"{session_name}.tmp.session"
+
+    return os.path.join(session_dir, temp_name)
 
 
 def get_config_file_path():

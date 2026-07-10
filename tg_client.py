@@ -34,15 +34,19 @@ class TelegramOperationError(Exception):
         self.error_type = error_type
         self.retryable = retryable
 
+
 def start_telethon_loop(loop):
     asyncio.set_event_loop(loop)
     loop.run_forever()
 
+
 threading.Thread(target=start_telethon_loop, args=(telethon_loop,), daemon=True).start()
+
 
 def run_async_in_thread(coro):
     future = asyncio.run_coroutine_threadsafe(coro, telethon_loop)
     return future.result()
+
 
 def get_api_credentials():
     config = load_telegram_config()
@@ -81,7 +85,7 @@ async def rebuild_client():
 
 
 async def ensure_client_ready(interactive=False, force_recreate=False):
-    api_id, api_hash, config_path = get_api_credentials()
+    api_id, api_hash, _ = get_api_credentials()
     if not api_id or not api_hash:
         session_dir = os.path.dirname(get_session_file_path()) or "."
         return False, (
@@ -96,25 +100,20 @@ async def ensure_client_ready(interactive=False, force_recreate=False):
 async def ensure_client_ready_locked(interactive=False, force_recreate=False):
     global client
 
-    if client is None or force_recreate:
-        await rebuild_client()
-
     for attempt in range(3):
         try:
+            if client is None or force_recreate or attempt > 0:
+                await rebuild_client()
+
             if interactive:
                 await client.start()
             else:
                 if not client.is_connected():
                     await client.connect()
 
-                if not await client.is_user_authorized():
-                    await client.disconnect()
-                    return False, (
-                        f"未检测到有效 session，请先运行 generate_session.py 生成 `{get_session_file_path()}`。"
-                    )
-
             me = await client.get_me()
             if me is None:
+                await client.disconnect()
                 return False, "当前 Telegram session 未授权，请重新生成 session 文件。"
 
             print(f"Telegram Client Ready: {me.username or me.first_name}")
@@ -126,7 +125,6 @@ async def ensure_client_ready_locked(interactive=False, force_recreate=False):
 
             print(f"Telegram 客户端状态异常，正在重建后重试: {exc}")
             await asyncio.sleep(min(2 ** attempt, 3))
-            await rebuild_client()
 
 
 async def init_client(interactive=False):
@@ -330,6 +328,7 @@ async def collect_grouped_messages(active_client, chat_id, anchor_message):
     await scan_newer()
     return sorted(messages_by_id.values(), key=lambda item: item.id)
 
+
 async def parse_message(link: str):
     try:
         chat_id, msg_id = parse_telegram_link(link)
@@ -440,6 +439,7 @@ async def parse_message(link: str):
     except Exception as exc:
         print(f"解析失败: {exc}")
         return {"status": "error", "message": f"解析失败: {exc}", "error_type": "server_error"}
+
 
 async def download_media(chat_id, msg_id, save_path, progress_callback=None):
     try:

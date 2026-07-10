@@ -13,3 +13,5 @@ tasks.db-shm
 tasks.db-wal
 data/
 downloads/
+.dbg/
+debug-*.md
