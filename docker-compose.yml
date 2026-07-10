@@ -1,0 +1,20 @@
+services:
+  tg-downloader:
+    image: tg-auto-downloader:latest
+    container_name: tg-downloader
+    ports:
+      - "7979:7979"
+    environment:
+      CONTAINER_NAME: "tg-downloader"
+      SESSION_FILE: "/app/session/session.session"
+      DOWNLOAD_DIR: "downloads"
+      DB_PATH: "/app/data/tasks.db"
+      DEBUG_MOCK_MODE: "false"
+      SESSION_SECRET: "please-change-this-compose-secret-to-a-random-long-string"
+      SESSION_COOKIE_SECURE: "false"
+      TRUST_PROXY_HEADERS: "false"
+      BOOTSTRAP_RETRY_SECONDS: "15"
+    volumes:
+      - ./downloads:/app/downloads
+      - ./session:/app/session
+    restart: unless-stopped

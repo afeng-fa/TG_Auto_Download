@@ -1,0 +1,1438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>TG Auto Download</title>
+    <!-- 使用 Tailwind CSS 加速 UI 开发 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome 图标 (使用更稳定的 unpkg CDN) -->
+    <link rel="stylesheet" href="https://unpkg.com/@fortawesome/fontawesome-free@6.4.0/css/all.min.css">
+    <script>
+        // 确保页面加载时应用主题
+        if (localStorage.getItem('theme') === 'light') {
+            document.documentElement.classList.remove('dark');
+        } else {
+            document.documentElement.classList.add('dark');
+        }
+    </script>
+    <style>
+        /* 苹果风格字体和基础颜色 */
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background:
+                radial-gradient(circle at top left, rgba(10, 132, 255, 0.12), transparent 34%),
+                radial-gradient(circle at top right, rgba(0, 180, 216, 0.10), transparent 28%),
+                #f5f5f7;
+            color: #1d1d1f;
+            -webkit-tap-highlight-color: transparent;
+            transition: background-color 0.3s ease, color 0.3s ease;
+        }
+        
+        /* 深色模式基础变量 */
+        .dark body {
+            background:
+                radial-gradient(circle at top left, rgba(10, 132, 255, 0.12), transparent 30%),
+                radial-gradient(circle at top right, rgba(0, 180, 216, 0.08), transparent 24%),
+                #000000;
+            color: #f5f5f7;
+        }
+
+        /* 毛玻璃效果 */
+        .glass {
+            background: rgba(255, 255, 255, 0.72);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.65);
+            box-shadow: 0 10px 32px rgba(15, 23, 42, 0.08);
+            transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+        }
+        .dark .glass {
+            background: rgba(22, 22, 24, 0.76);
+            border-color: rgba(255, 255, 255, 0.06);
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28);
+        }
+
+        /* 苹果风格卡片 */
+        .apple-card {
+            background: rgba(255, 255, 255, 0.88);
+            border-radius: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.76);
+            box-shadow: 0 12px 28px rgba(15, 23, 42, 0.05);
+            transition: transform 0.2s ease, box-shadow 0.2s ease, background-color 0.3s ease, border-color 0.3s ease;
+        }
+        .apple-card:hover {
+            box-shadow: 0 14px 32px rgba(15, 23, 42, 0.07);
+        }
+        .dark .apple-card {
+            background: rgba(24, 24, 27, 0.92);
+            border-color: rgba(255, 255, 255, 0.05);
+            box-shadow: 0 14px 36px rgba(0,0,0,0.28);
+        }
+        .dark .apple-card:hover {
+            box-shadow: 0 18px 42px rgba(0,0,0,0.35);
+        }
+
+        /* 苹果风格按钮 */
+        .apple-btn {
+            background-color: #0a84ff; /* 苹果深色模式默认蓝 */
+            color: white;
+            border-radius: 980px; /* 圆角按钮 */
+            font-weight: 500;
+            transition: all 0.2s ease;
+        }
+        .apple-btn:hover {
+            background-color: #0071e3;
+            transform: scale(1.02);
+        }
+        .apple-btn:disabled {
+            background-color: #a1a1a6;
+            cursor: not-allowed;
+            transform: none;
+        }
+        .dark .apple-btn:disabled {
+            background-color: #48484a;
+            color: #8e8e93;
+        }
+
+        /* 苹果风格输入框 */
+        .apple-input {
+            border-radius: 10px;
+            border: 1px solid #d2d2d7;
+            background-color: rgba(255,255,255,0.8);
+            transition: all 0.2s ease;
+        }
+        .apple-input:focus {
+            outline: none;
+            border-color: #0a84ff;
+            box-shadow: 0 0 0 3px rgba(10,132,255,0.15);
+        }
+        .dark .apple-input {
+            border-color: #3a3a3c;
+            background-color: #2c2c2e;
+            color: #f5f5f7;
+        }
+        .dark .apple-input::placeholder {
+            color: #8e8e93;
+        }
+        .dark .apple-input:focus {
+            border-color: #0a84ff;
+            box-shadow: 0 0 0 3px rgba(10,132,255,0.2);
+        }
+
+        /* 导航栏 Tab 动画 */
+        .nav-tab {
+            position: relative;
+            cursor: pointer;
+            transition: color 0.2s ease;
+        }
+        .nav-tab::after {
+            content: '';
+            position: absolute;
+            bottom: -12px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 0;
+            height: 2px;
+            background-color: #0a84ff;
+            border-radius: 2px 2px 0 0;
+            transition: width 0.3s cubic-bezier(0.25, 0.1, 0.25, 1);
+        }
+        .nav-tab.active {
+            color: #1d1d1f;
+            font-weight: 600;
+        }
+        .dark .nav-tab.active {
+            color: #f5f5f7;
+        }
+        .nav-tab.active::after {
+            width: 100%;
+        }
+
+        /* 超长文本容器样式 */
+        .section-kicker {
+            font-size: 10px;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: #0a84ff;
+            font-weight: 700;
+        }
+
+        .compact-meta-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            border-radius: 999px;
+            padding: 4px 8px;
+            font-size: 11px;
+            line-height: 1;
+            font-weight: 600;
+            background: rgba(15, 23, 42, 0.05);
+            color: #475569;
+        }
+
+        .dark .compact-meta-chip {
+            background: rgba(255, 255, 255, 0.08);
+            color: #d1d5db;
+        }
+
+        .text-break-container {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 3;
+            line-clamp: 3;
+            overflow: hidden;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+            white-space: normal;
+            line-height: 1.52;
+            color: #111827;
+        }
+
+        .dark .text-break-container {
+            color: #f3f4f6;
+        }
+
+        .text-break-container.expanded {
+            display: block;
+            -webkit-line-clamp: unset;
+            line-clamp: unset;
+            overflow: visible;
+        }
+
+        .line-clamp-2 {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            line-clamp: 2;
+            overflow: hidden;
+        }
+
+        .line-clamp-3 {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 3;
+            line-clamp: 3;
+            overflow: hidden;
+        }
+
+        .mini-action-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            width: 38px;
+            height: 24px;
+            border-radius: 999px;
+            padding: 4px 8px;
+            min-width: 38px;
+            font-size: 10px;
+            line-height: 1;
+            font-weight: 600;
+            white-space: nowrap;
+            word-break: keep-all;
+            overflow-wrap: normal;
+            writing-mode: horizontal-tb;
+            text-orientation: mixed;
+            overflow: hidden;
+            transition: all 0.18s ease;
+        }
+
+        .mini-action-btn.secondary {
+            background: rgba(148, 163, 184, 0.14);
+            color: #475569;
+        }
+
+        .mini-action-btn.secondary:hover {
+            background: rgba(148, 163, 184, 0.22);
+        }
+
+        .mini-action-btn.primary {
+            background: rgba(10, 132, 255, 0.12);
+            color: #0a84ff;
+        }
+
+        .mini-action-btn.primary:hover {
+            background: rgba(10, 132, 255, 0.18);
+        }
+
+        .dark .mini-action-btn.secondary {
+            background: rgba(255, 255, 255, 0.08);
+            color: #d1d5db;
+        }
+
+        .dark .mini-action-btn.secondary:hover {
+            background: rgba(255, 255, 255, 0.12);
+        }
+
+        .dark .mini-action-btn.primary {
+            background: rgba(10, 132, 255, 0.16);
+            color: #7cc4ff;
+        }
+
+        .media-item-card {
+            border-radius: 18px;
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            background: rgba(255, 255, 255, 0.82);
+            transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+        }
+
+        .media-item-card:hover {
+            transform: translateY(-1px);
+            border-color: rgba(10, 132, 255, 0.26);
+            box-shadow: 0 14px 28px rgba(15, 23, 42, 0.07);
+        }
+
+        .dark .media-item-card {
+            background: rgba(28, 28, 30, 0.92);
+            border-color: rgba(255, 255, 255, 0.06);
+        }
+
+        .media-item-card.is-unselected {
+            opacity: 0.58;
+        }
+
+        .media-left-rail {
+            width: 122px;
+            flex-shrink: 0;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-auto-rows: minmax(34px, auto);
+            gap: 6px;
+            align-self: stretch;
+        }
+
+        .media-meta-cell {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            min-width: 0;
+            min-height: 34px;
+            padding: 0 8px;
+            border-radius: 12px;
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            background: rgba(148, 163, 184, 0.12);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+            color: #475569;
+            font-size: 11px;
+            line-height: 1;
+            font-weight: 600;
+            text-align: center;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            transition: all 0.18s ease;
+        }
+
+        .media-meta-cell.toggle {
+            cursor: pointer;
+        }
+
+        .media-meta-cell.toggle:hover {
+            background: rgba(148, 163, 184, 0.18);
+            color: #334155;
+        }
+
+        .media-meta-cell.toggle.active {
+            background: #0a84ff;
+            color: #ffffff;
+            border-color: rgba(10, 132, 255, 0.32);
+            box-shadow: 0 8px 18px rgba(10, 132, 255, 0.24);
+        }
+
+        .media-meta-cell.placeholder {
+            visibility: hidden;
+            pointer-events: none;
+        }
+
+        .dark .media-meta-cell {
+            background: rgba(255, 255, 255, 0.06);
+            border-color: rgba(255, 255, 255, 0.08);
+            color: #d1d5db;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        }
+
+        .dark .media-meta-cell.toggle:hover {
+            background: rgba(255, 255, 255, 0.10);
+            color: #f3f4f6;
+        }
+
+        .dark .media-meta-cell.toggle.active {
+            background: #0a84ff;
+            color: #ffffff;
+            border-color: rgba(10, 132, 255, 0.32);
+            box-shadow: 0 8px 18px rgba(10, 132, 255, 0.28);
+        }
+
+        .media-meta-cell.status-completed {
+            background: rgba(52, 199, 89, 0.12);
+            color: #15803d;
+            border-color: rgba(52, 199, 89, 0.22);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+        }
+
+        .media-meta-cell.status-downloading {
+            background: rgba(10, 132, 255, 0.12);
+            color: #0a84ff;
+            border-color: rgba(10, 132, 255, 0.22);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+        }
+
+        .media-meta-cell.status-failed {
+            background: rgba(255, 69, 58, 0.12);
+            color: #dc2626;
+            border-color: rgba(255, 69, 58, 0.18);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+        }
+
+        .media-meta-cell.status-pending {
+            background: rgba(148, 163, 184, 0.16);
+            color: #475569;
+            border-color: rgba(148, 163, 184, 0.22);
+        }
+
+        .name-line {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+            min-height: 34px;
+            border-radius: 12px;
+            padding: 7px 8px;
+            border: 1px solid transparent;
+            transition: all 0.18s ease;
+        }
+
+        .name-line:hover {
+            background: rgba(15, 23, 42, 0.04);
+        }
+
+        .name-line.active {
+            background: rgba(10, 132, 255, 0.10);
+            border-color: rgba(10, 132, 255, 0.20);
+        }
+
+        .dark .name-line:hover {
+            background: rgba(255, 255, 255, 0.04);
+        }
+
+        .dark .name-line.active {
+            background: rgba(10, 132, 255, 0.14);
+            border-color: rgba(10, 132, 255, 0.24);
+        }
+
+        .name-line-text {
+            font-size: 13px;
+            line-height: 1.35;
+            font-weight: 500;
+            color: #111827;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .dark .name-line-text {
+            color: #f3f4f6;
+        }
+
+        .name-line-meta {
+            font-size: 10px;
+            line-height: 1;
+            font-weight: 700;
+            color: #64748b;
+            flex-shrink: 0;
+            min-width: 28px;
+        }
+
+        .dark .name-line-meta {
+            color: #9ca3af;
+        }
+
+        .download-task-row {
+            position: relative;
+            overflow: hidden;
+            padding: 10px 12px 12px;
+            border-radius: 18px;
+        }
+
+        .download-task-row.is-completed {
+            background: linear-gradient(180deg, rgba(52, 199, 89, 0.12), rgba(52, 199, 89, 0.06));
+            border-color: rgba(52, 199, 89, 0.26);
+            box-shadow: 0 16px 28px rgba(52, 199, 89, 0.12);
+        }
+
+        .dark .download-task-row.is-completed {
+            background: linear-gradient(180deg, rgba(52, 199, 89, 0.18), rgba(52, 199, 89, 0.08));
+            border-color: rgba(52, 199, 89, 0.24);
+            box-shadow: 0 16px 32px rgba(0, 0, 0, 0.24);
+        }
+
+        .download-task-main {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr) 86px;
+            align-items: center;
+            gap: 10px;
+            min-width: 0;
+        }
+
+        .download-task-meta {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            min-width: 0;
+            flex-shrink: 0;
+        }
+
+        .download-task-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 28px;
+            height: 28px;
+            border-radius: 10px;
+            background: rgba(10, 132, 255, 0.12);
+            color: #0a84ff;
+            border: 1px solid rgba(10, 132, 255, 0.14);
+            font-size: 12px;
+            flex-shrink: 0;
+        }
+
+        .dark .download-task-icon {
+            background: rgba(10, 132, 255, 0.16);
+            color: #7cc4ff;
+            border-color: rgba(10, 132, 255, 0.18);
+        }
+
+        .download-task-meta-text {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+            font-size: 11px;
+            line-height: 1;
+            color: #64748b;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .dark .download-task-meta-text {
+            color: #9ca3af;
+        }
+
+        .download-task-meta-text span {
+            min-width: 0;
+        }
+
+        .download-task-name-wrap {
+            min-width: 0;
+            padding-right: 4px;
+        }
+
+        .download-task-name {
+            display: block;
+            min-width: 0;
+            font-size: 13px;
+            line-height: 1.3;
+            font-weight: 600;
+            color: #111827;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .dark .download-task-name {
+            color: #f3f4f6;
+        }
+
+        .download-task-tail {
+            width: 86px;
+            justify-self: end;
+            text-align: right;
+            font-size: 11px;
+            line-height: 1;
+            font-weight: 700;
+            white-space: nowrap;
+            color: #64748b;
+        }
+
+        .dark .download-task-tail {
+            color: #cbd5e1;
+        }
+
+        .download-task-tail.is-downloading {
+            color: #0a84ff;
+        }
+
+        .download-task-tail.is-completed {
+            color: #15803d;
+        }
+
+        .download-task-tail.is-failed {
+            color: #dc2626;
+        }
+
+        .download-task-progress {
+            position: relative;
+            margin-top: 9px;
+            height: 9px;
+            border-radius: 999px;
+            background: rgba(148, 163, 184, 0.14);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            overflow: visible;
+        }
+
+        .download-task-progress::after {
+            content: '';
+            position: absolute;
+            right: -4px;
+            top: 2px;
+            width: 3px;
+            height: 5px;
+            border-radius: 0 999px 999px 0;
+            background: rgba(148, 163, 184, 0.22);
+        }
+
+        .download-task-progress-fill {
+            position: relative;
+            height: 100%;
+            border-radius: inherit;
+            background: linear-gradient(90deg, rgba(10, 132, 255, 0.72), rgba(10, 132, 255, 1));
+            box-shadow: 0 0 0 1px rgba(10, 132, 255, 0.08), 0 4px 10px rgba(10, 132, 255, 0.18);
+            transition: width 0.3s ease;
+            overflow: hidden;
+        }
+
+        .download-task-progress-fill::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(90deg, rgba(255,255,255,0.12), rgba(255,255,255,0.36), rgba(255,255,255,0.12));
+            transform: translateX(-100%);
+            animation: taskProgressShine 1.8s linear infinite;
+        }
+
+        .download-task-row.is-completed .download-task-progress-fill {
+            background: linear-gradient(90deg, rgba(52, 199, 89, 0.78), rgba(52, 199, 89, 1));
+            box-shadow: 0 0 0 1px rgba(52, 199, 89, 0.10), 0 6px 14px rgba(52, 199, 89, 0.20);
+        }
+
+        .download-task-row.is-completed .download-task-progress::after {
+            background: rgba(52, 199, 89, 0.34);
+        }
+
+        .download-task-row.is-failed .download-task-progress-fill {
+            background: linear-gradient(90deg, rgba(255, 69, 58, 0.7), rgba(255, 69, 58, 0.96));
+            box-shadow: 0 0 0 1px rgba(255, 69, 58, 0.10), 0 4px 10px rgba(255, 69, 58, 0.18);
+        }
+
+        .download-task-row.is-pending .download-task-progress-fill {
+            background: linear-gradient(90deg, rgba(148, 163, 184, 0.54), rgba(148, 163, 184, 0.72));
+            box-shadow: none;
+        }
+
+        .download-task-row.is-failed .download-task-progress-fill::after,
+        .download-task-row.is-completed .download-task-progress-fill::after,
+        .download-task-row.is-pending .download-task-progress-fill::after {
+            animation: none;
+            transform: none;
+            background: linear-gradient(90deg, rgba(255,255,255,0.06), rgba(255,255,255,0.18), rgba(255,255,255,0.06));
+        }
+
+        @keyframes taskProgressShine {
+            from {
+                transform: translateX(-100%);
+            }
+            to {
+                transform: translateX(100%);
+            }
+        }
+
+        .compact-input-shell {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            border-radius: 16px;
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            background: rgba(255, 255, 255, 0.74);
+            padding: 10px 12px;
+        }
+
+        .dark .compact-input-shell {
+            background: rgba(44, 44, 46, 0.74);
+            border-color: rgba(255, 255, 255, 0.06);
+        }
+
+        .compact-link-input {
+            background: transparent;
+            border: 0;
+            outline: 0;
+            width: 100%;
+            min-width: 0;
+            font-size: 13px;
+            line-height: 1.4;
+        }
+
+        .compact-link-input::placeholder {
+            color: #9ca3af;
+        }
+
+        @media (max-width: 640px) {
+            .compact-mobile-scroll {
+                overflow-x: auto;
+                scrollbar-width: none;
+            }
+
+            .compact-mobile-scroll::-webkit-scrollbar {
+                display: none;
+            }
+
+            .text-break-container {
+                font-size: 13px;
+            }
+
+            .compact-meta-chip {
+                font-size: 10px;
+                padding: 4px 8px;
+            }
+
+            .download-task-main {
+                grid-template-columns: auto minmax(0, 1fr) 74px;
+                gap: 8px;
+            }
+
+            .download-task-tail {
+                width: 74px;
+                font-size: 10px;
+            }
+
+            .download-task-icon {
+                width: 26px;
+                height: 26px;
+                border-radius: 9px;
+                font-size: 11px;
+            }
+
+            .download-task-meta-text {
+                gap: 5px;
+                font-size: 10px;
+            }
+
+            .download-task-name {
+                font-size: 12px;
+            }
+        }
+
+        /* 针对深色模式的 Tailwind 覆盖 */
+        .dark .border-gray-100 { border-color: #2c2c2e; }
+        .dark .border-gray-200 { border-color: #3a3a3c; }
+        .dark .bg-gray-50 { background-color: #1c1c1e; }
+        .dark .bg-gray-100 { background-color: #2c2c2e; }
+        .dark .bg-gray-200 { background-color: #3a3a3c; }
+        .dark .text-gray-900, .dark .text-gray-800 { color: #f5f5f7; }
+        .dark .text-gray-700, .dark .text-gray-600 { color: #d1d1d6; }
+        .dark .text-gray-500 { color: #8e8e93; }
+        .dark .text-gray-400 { color: #636366; }
+        .dark .bg-white { background-color: #1c1c1e; }
+        .dark .text-\[\#0071e3\] { color: #0a84ff; }
+        .dark .hover\:text-\[\#0071e3\]:hover { color: #409cff; }
+        .dark .bg-blue-50 { background-color: rgba(10, 132, 255, 0.1); }
+        .dark .bg-green-50 { background-color: rgba(48, 209, 88, 0.1); }
+        .dark .text-green-600 { color: #30d158; }
+        .dark .bg-red-50 { background-color: rgba(255, 69, 58, 0.1); }
+        .dark .text-red-500, .dark .text-red-600 { color: #ff453a; }
+        .dark .hover\:bg-red-50:hover { background-color: rgba(255, 69, 58, 0.15); }
+        .dark .hover\:bg-gray-50:hover { background-color: #2c2c2e; }
+        .dark .border-transparent { border-color: transparent; }
+        .dark .hover\:border-\[\#0071e3\]:hover { border-color: #0a84ff; }
+
+        /* 自定义滚动条 */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #d2d2d7;
+            border-radius: 3px;
+        }
+        .dark ::-webkit-scrollbar-thumb {
+            background: #48484a;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #a1a1a6;
+        }
+        .dark ::-webkit-scrollbar-thumb:hover {
+            background: #636366;
+        }
+    </style>
+</head>
+<body class="antialiased min-h-screen flex flex-col transition-colors duration-300">
+
+    <!-- 导航栏 (毛玻璃效果) - 包含板块切换 -->
+    <nav class="sticky top-0 z-50 px-3 pt-3 sm:px-4">
+        <div class="glass max-w-5xl mx-auto rounded-[24px] px-3 py-2.5 sm:px-4">
+        <div class="flex items-center justify-between gap-2.5 lg:gap-4">
+            <!-- Logo区 -->
+            <div class="flex items-center gap-2.5 min-w-0 flex-shrink-0">
+                <div class="w-9 h-9 rounded-2xl bg-gradient-to-tr from-[#0088cc] to-[#00aaff] flex items-center justify-center text-white text-sm shadow-sm">
+                    <i class="fab fa-telegram-plane"></i>
+                </div>
+                <div class="min-w-0">
+                    <div class="text-[15px] sm:text-[17px] font-semibold tracking-tight">TG Download</div>
+                    <div class="hidden sm:block text-[11px] text-gray-500 dark:text-gray-400">Telegram 媒体解析与下载</div>
+                </div>
+            </div>
+            
+            <!-- 居中 Tab 切换区 -->
+            <div class="compact-mobile-scroll flex-1 min-w-0">
+                <div class="flex items-center justify-center gap-3 sm:gap-5 text-[12px] sm:text-[13px] text-gray-500 font-medium min-w-max">
+                    <div class="nav-tab active" id="tab-parse" onclick="switchTab('parse')">解析</div>
+                    <div class="nav-tab" id="tab-download" onclick="switchTab('download')">下载</div>
+                </div>
+            </div>
+
+            <!-- 右侧操作区 (主题切换 + 用户信息) -->
+            <div class="flex items-center gap-2 flex-shrink-0">
+                <button onclick="toggleTheme()" class="w-8 h-8 rounded-full flex items-center justify-center text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" title="切换深色/浅色模式">
+                    <i class="fas fa-moon hidden dark:block"></i>
+                    <i class="fas fa-sun block dark:hidden"></i>
+                </button>
+                <button onclick="logoutCurrentSession()" class="px-2.5 sm:px-3 py-2 rounded-full text-[11px] sm:text-[12px] font-semibold bg-gray-100 text-gray-600 hover:bg-gray-200 transition-colors whitespace-nowrap">
+                    退出登录
+                </button>
+                <div class="text-[11px] text-gray-500 font-medium hidden lg:flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/70 dark:bg-white/5">
+                    <i class="fas fa-lock text-[12px]"></i> 本地密码登录
+                </div>
+            </div>
+        </div>
+        </div>
+    </nav>
+
+    <!-- 主要内容区 (针对精致布局 max-w-4xl) -->
+    <main class="flex-grow max-w-5xl w-full mx-auto px-3 py-4 sm:px-4 sm:py-6">
+        
+        <!-- ======================= -->
+        <!-- 模块一：解析板块 -->
+        <!-- ======================= -->
+        <div id="section-parse" class="space-y-4 block animate-fade-in">
+            <section class="apple-card p-3.5 sm:p-4.5 md:p-5">
+                <div class="flex items-center gap-2">
+                    <div class="compact-input-shell flex-grow min-w-0">
+                        <i class="fas fa-link text-[12px] text-gray-400"></i>
+                        <input type="text" id="tg-link" placeholder="粘贴 Telegram 链接" class="compact-link-input">
+                    </div>
+                    <button onclick="parseLink()" id="parse-btn" class="apple-btn px-4 py-2.5 flex items-center justify-center gap-2 whitespace-nowrap text-[13px] shadow-sm">
+                        <i class="fas fa-search"></i> 解析
+                    </button>
+                </div>
+                
+                <!-- 媒体列表展示 (初始隐藏) -->
+                <div id="parse-results" class="mt-4 hidden">
+                    <div class="flex items-center justify-between gap-3 mb-3 border-b border-gray-100 pb-2.5">
+                        <div>
+                            <h3 class="text-[15px] font-semibold text-gray-800 dark:text-[#f5f5f7]">解析结果</h3>
+                        </div>
+                        <div class="flex items-center gap-2.5 flex-wrap justify-end">
+                            <div class="compact-meta-chip">共 <span id="media-count">0</span> 项</div>
+                            <label class="flex items-center cursor-pointer text-[#0a84ff] font-medium hover:underline text-[12px]">
+                                <input type="checkbox" id="select-all-btn" class="mr-1.5 w-3.5 h-3.5 rounded text-[#0a84ff] focus:ring-[#0a84ff]" checked onchange="toggleSelectAll(this)"> 全选
+                            </label>
+                            <button onclick="startDownload()" class="apple-btn px-3.5 py-2 flex items-center gap-1.5 shadow-sm text-[12px] whitespace-nowrap">
+                                <i class="fas fa-cloud-download-alt text-[11px]"></i> 下载
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div class="space-y-2.5" id="media-list">
+                        <!-- JS 动态注入媒体卡片 -->
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- ======================= -->
+        <!-- 模块二：已下载板块 -->
+        <!-- ======================= -->
+        <div id="section-download" class="space-y-4 hidden animate-fade-in">
+            <section class="apple-card p-3.5 sm:p-4.5 md:p-5">
+                <div class="flex items-center justify-between gap-2.5 mb-4">
+                    <div class="min-w-0 flex items-center gap-2">
+                        <div class="section-kicker mb-0 hidden sm:block">Tasks</div>
+                        <h2 class="text-[16px] sm:text-[19px] font-semibold tracking-tight whitespace-nowrap">下载记录</h2>
+                    </div>
+                    <button onclick="clearTaskRecords()" class="text-[11px] text-red-500 hover:text-red-600 font-semibold flex items-center gap-1.5 transition-colors px-2.5 py-1.5 rounded-full hover:bg-red-50 dark:hover:bg-[rgba(255,69,58,0.15)] whitespace-nowrap flex-shrink-0">
+                        <i class="fas fa-trash-alt"></i> 清理记录
+                    </button>
+                </div>
+                
+                <div class="space-y-2.5" id="task-list-container">
+                    <!-- 任务卡片由 JS 动态渲染 -->
+                    <div class="text-center text-gray-400 py-8 text-[13px]">正在加载任务列表...</div>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- ======================= -->
+    <!-- 超大号文件名修改弹窗 -->
+    <!-- ======================= -->
+    <div id="edit-modal" class="fixed inset-0 z-[100] hidden">
+        <!-- 遮罩层 -->
+        <div class="absolute inset-0 bg-black bg-opacity-50 backdrop-blur-sm transition-opacity" onclick="closeEditModal()"></div>
+        <!-- 弹窗主体 -->
+        <div class="absolute inset-0 flex items-center justify-center p-4 pointer-events-none">
+            <div class="bg-white dark:bg-[#1c1c1e] rounded-2xl p-5 sm:p-6 w-full max-w-2xl shadow-2xl transform transition-transform scale-95 pointer-events-auto border border-gray-200 dark:border-[#3a3a3c]" id="edit-modal-content">
+                <h3 class="text-lg font-semibold mb-4 text-center dark:text-white">详细编辑文件名</h3>
+                
+                <div class="flex flex-col mb-6 bg-gray-50 dark:bg-[#2c2c2e] p-4 rounded-xl border border-gray-200 dark:border-[#3a3a3c]">
+                    <label class="text-[13px] text-gray-500 mb-2 font-medium">文件名内容 (支持超长文本)</label>
+                    <textarea id="edit-filename-input" 
+                           class="w-full bg-white dark:bg-[#1c1c1e] border border-gray-300 dark:border-[#48484a] rounded-lg px-3 py-2 text-[14px] font-medium text-gray-800 dark:text-[#f5f5f7] focus:outline-none focus:border-[#0a84ff] focus:ring-1 focus:ring-[#0a84ff] resize-none h-28 leading-relaxed" 
+                           placeholder="输入新文件名"></textarea>
+                    <div class="flex items-center justify-end mt-3 text-[13px] font-medium">
+                        <span class="text-gray-500 mr-2">文件后缀:</span>
+                        <span id="edit-filename-ext" class="bg-gray-200 dark:bg-[#48484a] text-gray-700 dark:text-[#d1d1d6] px-2 py-0.5 rounded">.mp4</span>
+                    </div>
+                </div>
+
+                <div class="flex gap-3">
+                    <button onclick="closeEditModal()" class="flex-1 py-2.5 rounded-lg font-medium bg-gray-100 dark:bg-[#2c2c2e] hover:bg-gray-200 dark:hover:bg-[#3a3a3c] text-gray-700 dark:text-[#f5f5f7] transition-colors text-[14px]">取消</button>
+                    <button onclick="saveFileName()" class="flex-1 py-2.5 rounded-lg font-medium bg-[#0a84ff] hover:bg-[#0071e3] text-white transition-colors text-[14px] shadow-sm">确认保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script id="csrf-token-json" type="application/json">{{ csrf_token | tojson }}</script>
+    <script>
+        const csrfToken = JSON.parse(document.getElementById('csrf-token-json').textContent);
+
+        function buildJsonHeaders() {
+            return {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': csrfToken,
+            };
+        }
+
+        function buildPostHeaders() {
+            return {
+                'X-CSRF-Token': csrfToken,
+            };
+        }
+
+        // Tab 切换逻辑
+        function switchTab(tabName) {
+            const tabs = ['parse', 'download'];
+            tabs.forEach(t => {
+                const isMatch = (t === tabName);
+                // 切换样式
+                document.getElementById(`tab-${t}`).classList.toggle('active', isMatch);
+                // 切换内容
+                const section = document.getElementById(`section-${t}`);
+                if(isMatch) {
+                    section.classList.remove('hidden');
+                } else {
+                    section.classList.add('hidden');
+                }
+            });
+        }
+
+        // =======================
+        // 主题切换逻辑
+        // =======================
+        function toggleTheme() {
+            const isDark = document.documentElement.classList.toggle('dark');
+            localStorage.setItem('theme', isDark ? 'dark' : 'light');
+        }
+
+        async function logoutCurrentSession() {
+            try {
+                await fetch('/api/auth/logout', {method: 'POST', headers: buildPostHeaders()});
+            } finally {
+                window.location.href = '/login';
+            }
+        }
+
+        let currentEditSpanId = null;
+        let currentEditExt = "";
+
+        // 内联编辑 (点击文件名时触发)
+        function enableInlineEdit(event, spanId) {
+            event.preventDefault(); // 阻止 label 默认点击事件
+            event.stopPropagation();
+            const targetSpan = document.getElementById(spanId);
+            if (targetSpan.isEditing) return;
+            
+            const row = targetSpan.closest('[data-name-row]');
+            if (row) {
+                selectNameRow(row.dataset.itemId, row.dataset.nameType);
+            }
+
+            targetSpan.isEditing = true;
+            
+            const fullFileName = targetSpan.innerText;
+            const lastDotIndex = fullFileName.lastIndexOf('.');
+            let baseName = fullFileName;
+            let ext = "";
+            
+            if(lastDotIndex !== -1 && lastDotIndex !== 0) {
+                baseName = fullFileName.substring(0, lastDotIndex);
+                ext = fullFileName.substring(lastDotIndex);
+            }
+            
+            // 创建内联输入框
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.value = baseName;
+            input.className = 'apple-input px-2.5 py-2 text-[13px] font-medium flex-grow min-w-0';
+            input.style.width = '100%';
+            
+            const extSpan = document.createElement('span');
+            extSpan.innerText = ext;
+            extSpan.className = 'text-gray-500 text-[13px] font-medium ml-1 flex-shrink-0';
+            
+            const container = document.createElement('div');
+            container.className = 'flex items-center w-full bg-white dark:bg-[#1c1c1e] z-10 rounded-xl';
+            container.appendChild(input);
+            container.appendChild(extSpan);
+            
+            const parent = targetSpan.parentNode;
+            parent.insertBefore(container, targetSpan);
+            targetSpan.style.display = 'none';
+            
+            input.focus();
+            input.select();
+            
+            const save = () => {
+                const newBaseName = input.value.trim();
+                const safeName = newBaseName ? newBaseName.replace(/[\/\\:\*\?"<>\|]/g, '_') : 'unnamed';
+                targetSpan.innerText = safeName + ext;
+                targetSpan.title = safeName + ext;
+                
+                if (container.parentNode) {
+                    parent.removeChild(container);
+                }
+                targetSpan.style.display = '';
+                targetSpan.isEditing = false;
+                
+                targetSpan.classList.add('text-[#0071e3]');
+                setTimeout(() => targetSpan.classList.remove('text-[#0071e3]'), 500);
+            };
+            
+            input.addEventListener('blur', save);
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    save();
+                } else if (e.key === 'Escape') {
+                    // 取消修改
+                    if (container.parentNode) {
+                        parent.removeChild(container);
+                    }
+                    targetSpan.style.display = '';
+                    targetSpan.isEditing = false;
+                }
+            });
+        }
+
+        // 打开弹窗
+        function openEditModal(event, spanId, fullFileName) {
+            if(event) {
+                event.preventDefault();
+                const row = document.getElementById(spanId).closest('[data-name-row]');
+                if (row) {
+                    selectNameRow(row.dataset.itemId, row.dataset.nameType);
+                }
+            }
+            
+            currentEditSpanId = spanId;
+            
+            // 分离文件名和后缀
+            const lastDotIndex = fullFileName.lastIndexOf('.');
+            let baseName = fullFileName;
+            let ext = "";
+            
+            if(lastDotIndex !== -1 && lastDotIndex !== 0) {
+                baseName = fullFileName.substring(0, lastDotIndex);
+                ext = fullFileName.substring(lastDotIndex);
+            }
+
+            document.getElementById('edit-filename-input').value = baseName;
+            document.getElementById('edit-filename-ext').innerText = ext || "无后缀";
+            currentEditExt = ext;
+
+            // 显示弹窗动画
+            const modal = document.getElementById('edit-modal');
+            const content = document.getElementById('edit-modal-content');
+            modal.classList.remove('hidden');
+            
+            // 延迟一点添加动画类以触发过渡
+            setTimeout(() => {
+                content.classList.remove('scale-95');
+                content.classList.add('scale-100');
+                document.getElementById('edit-filename-input').focus();
+                // 自动全选文件名
+                document.getElementById('edit-filename-input').select();
+            }, 10);
+        }
+
+        // 关闭弹窗
+        function closeEditModal() {
+            const content = document.getElementById('edit-modal-content');
+            content.classList.remove('scale-100');
+            content.classList.add('scale-95');
+            
+            setTimeout(() => {
+                document.getElementById('edit-modal').classList.add('hidden');
+                currentEditSpanId = null;
+            }, 200); // 与 CSS 过渡时间一致
+        }
+
+        // 保存文件名
+        function saveFileName() {
+            const newBaseName = document.getElementById('edit-filename-input').value.trim();
+            if(!newBaseName) {
+                alert("文件名不能为空");
+                return;
+            }
+            
+            // 过滤非法字符 (简单过滤路径穿越等)
+            const safeName = newBaseName.replace(/[\/\\:\*\?"<>\|]/g, '_');
+            const newFullName = safeName + currentEditExt;
+            
+            if(currentEditSpanId) {
+                const targetSpan = document.getElementById(currentEditSpanId);
+                if(targetSpan) {
+                    targetSpan.innerText = newFullName;
+                    targetSpan.title = newFullName;
+                    
+                    // 模拟闪烁反馈保存成功
+                    targetSpan.classList.add('text-[#0071e3]');
+                    setTimeout(() => targetSpan.classList.remove('text-[#0071e3]'), 500);
+                }
+            }
+            closeEditModal();
+        }
+
+        // 全选逻辑
+        function toggleSelectAll(checkbox) {
+            const mediaCards = document.querySelectorAll('[data-media-card-id]');
+            mediaCards.forEach((card) => {
+                setMediaSelection(card.dataset.mediaCardId, checkbox.checked);
+            });
+        }
+
+        // =======================
+        // 下载与任务列表逻辑
+        // =======================
+        let parsedMediaData = []; // 暂存解析出的媒体数据
+
+        function resetParsedMediaState() {
+            parsedMediaData = [];
+            document.getElementById('media-list').innerHTML = '';
+            document.getElementById('media-count').innerText = '0';
+            document.getElementById('parse-results').classList.add('hidden');
+            const selectAll = document.getElementById('select-all-btn');
+            if (selectAll) {
+                selectAll.checked = true;
+            }
+        }
+
+        function selectNameRow(itemId, nameType) {
+            document.querySelectorAll(`[data-item-id="${itemId}"][data-name-row]`).forEach((row) => {
+                row.classList.toggle('active', row.dataset.nameType === nameType);
+            });
+
+            const card = document.querySelector(`[data-media-card-id="${itemId}"]`);
+            if (card) {
+                card.dataset.selectedName = nameType;
+            }
+        }
+
+        function updateSelectAllState() {
+            const selectAll = document.getElementById('select-all-btn');
+            const mediaCards = Array.from(document.querySelectorAll('[data-media-card-id]'));
+            if (!selectAll || mediaCards.length === 0) return;
+
+            selectAll.checked = mediaCards.every((card) => card.dataset.selected !== 'false');
+        }
+
+        function setMediaSelection(itemId, isSelected) {
+            const card = document.querySelector(`[data-media-card-id="${itemId}"]`);
+            if (!card) return;
+
+            card.dataset.selected = isSelected ? 'true' : 'false';
+            card.classList.toggle('is-unselected', !isSelected);
+
+            const toggle = card.querySelector('[data-media-toggle]');
+            if (toggle) {
+                toggle.classList.toggle('active', isSelected);
+            }
+        }
+
+        function toggleMediaSelection(itemId) {
+            const card = document.querySelector(`[data-media-card-id="${itemId}"]`);
+            if (!card) return;
+
+            const nextState = card.dataset.selected === 'false';
+            setMediaSelection(itemId, nextState);
+            updateSelectAllState();
+        }
+
+        async function startDownload() {
+            const selectedCards = Array.from(document.querySelectorAll('[data-media-card-id]')).filter(
+                (card) => card.dataset.selected !== 'false'
+            );
+            if(selectedCards.length === 0) {
+                alert("请先选择要下载的媒体");
+                return;
+            }
+
+            const itemsToDownload = [];
+            const originalLink = document.getElementById('tg-link').value;
+
+            selectedCards.forEach((card) => {
+                const id = card.dataset.mediaCardId;
+                // 因为有些 id 可能是动态生成的，去掉可能的前缀确保匹配
+                const mediaInfo = parsedMediaData.find(m => m.id === id || m.id.endsWith(id));
+                if(mediaInfo) {
+                    const selectedName = card?.dataset.selectedName || 'original';
+                    const spanId = selectedName === 'message' ? `span_msg_${id}` : `span_orig_${id}`;
+                    const saveName = document.getElementById(spanId).innerText;
+
+                    itemsToDownload.push({
+                        link: originalLink,
+                        media_info: mediaInfo,
+                        save_name: saveName
+                    });
+                }
+            });
+
+            if(itemsToDownload.length === 0) {
+                alert("无法获取选中的媒体数据，请重新解析");
+                return;
+            }
+
+            try {
+                const response = await fetch('/api/download', {
+                    method: 'POST',
+                    headers: buildJsonHeaders(),
+                    body: JSON.stringify({items: itemsToDownload})
+                });
+                const data = await response.json();
+                
+                if(data.status === 'success') {
+                    alert('任务已添加到下载列表！');
+                    switchTab('download'); // 自动跳转到下载板块
+                    fetchTasks(); // 刷新任务列表
+                } else {
+                    alert(data.message || '添加下载任务失败');
+                }
+            } catch (e) {
+                alert('请求失败，请检查网络');
+            }
+        }
+
+        async function fetchTasks() {
+            try {
+                const response = await fetch('/api/tasks');
+                const data = await response.json();
+                if(data.status === 'success') {
+                    renderTasks(data.tasks);
+                }
+            } catch (e) {
+                console.error("获取任务列表失败", e);
+            }
+        }
+
+        function renderTasks(tasks) {
+            const taskContainer = document.getElementById('task-list-container');
+            if(!taskContainer) return;
+            
+            if(tasks.length === 0) {
+                taskContainer.innerHTML = '<div class="text-center text-gray-400 py-10">暂无下载任务记录</div>';
+                return;
+            }
+
+            let html = '';
+            tasks.forEach(task => {
+                const media = task.media_info;
+                const type = (media.type || 'unknown').toLowerCase();
+                const size = media.size || '0 MB';
+                const duration = media.duration || media.duration_text || media.video_duration || '';
+                const savedName = task.save_name || media.original_name || media.message_name || 'unnamed';
+                const iconClass = (() => {
+                    if (['mp4', 'mov', 'mkv', 'avi', 'webm', 'm4v'].includes(type)) return 'fa-file-video';
+                    if (['mp3', 'wav', 'm4a', 'flac', 'aac', 'ogg'].includes(type)) return 'fa-file-audio';
+                    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'bmp'].includes(type)) return 'fa-file-image';
+                    if (['zip', 'rar', '7z', 'tar', 'gz'].includes(type)) return 'fa-file-zipper';
+                    if (['pdf'].includes(type)) return 'fa-file-pdf';
+                    return 'fa-file-lines';
+                })();
+                const showDuration = ['mp4', 'mov', 'mkv', 'avi', 'webm', 'm4v', 'mp3', 'wav', 'm4a', 'flac', 'aac', 'ogg'].includes(type) && duration;
+
+                let progressValue = 8;
+                let tailText = '等待';
+                let rowStateClass = 'is-pending';
+                let tailStateClass = '';
+                
+                if (task.status === 'downloading') {
+                    progressValue = Math.max(6, Math.min(100, Number(task.progress || 0)));
+                    tailText = task.speed || `${task.progress || 0}%`;
+                    rowStateClass = 'is-downloading';
+                    tailStateClass = 'is-downloading';
+                } else if (task.status === 'completed') {
+                    progressValue = 100;
+                    tailText = '完成';
+                    rowStateClass = 'is-completed';
+                    tailStateClass = 'is-completed';
+                } else if (task.status === 'failed') {
+                    progressValue = Math.max(8, Math.min(100, Number(task.progress || 0) || 12));
+                    tailText = '失败';
+                    rowStateClass = 'is-failed';
+                    tailStateClass = 'is-failed';
+                } else {
+                    progressValue = 8;
+                    tailText = '等待';
+                }
+
+                html += `
+                    <div class="media-item-card download-task-row ${rowStateClass}" title="${task.error_msg || savedName}">
+                        <div class="download-task-main">
+                            <div class="download-task-meta" title="${type.toUpperCase()} · ${size}${showDuration ? ` · ${duration}` : ''}">
+                                <span class="download-task-icon"><i class="fas ${iconClass}"></i></span>
+                                <div class="download-task-meta-text">
+                                    <span class="uppercase tracking-wider">${type}</span>
+                                    <span>${size}</span>
+                                    ${showDuration ? `<span>${duration}</span>` : ''}
+                                </div>
+                            </div>
+                            <div class="download-task-name-wrap">
+                                <span class="download-task-name" title="${savedName}">${savedName}</span>
+                            </div>
+                            <div class="download-task-tail ${tailStateClass}" title="${tailText}">${tailText}</div>
+                        </div>
+                        <div class="download-task-progress" aria-hidden="true">
+                            <div class="download-task-progress-fill" style="width: ${progressValue}%"></div>
+                        </div>
+                    </div>
+                `;
+            });
+            
+            taskContainer.innerHTML = html;
+        }
+
+        // 清理记录逻辑
+        async function clearTaskRecords() {
+            if (!confirm('确定要清理所有下载记录吗？(这不会删除已下载的文件)')) {
+                return;
+            }
+            try {
+                const response = await fetch('/api/tasks/clear', { method: 'POST', headers: buildPostHeaders() });
+                const data = await response.json();
+                if (data.status === 'success') {
+                    fetchTasks(); // 刷新列表
+                } else {
+                    alert(data.message || '清理失败');
+                }
+            } catch (e) {
+                alert('请求失败，请检查网络');
+            }
+        }
+
+        // 定时轮询任务列表 (每 2 秒更新一次)
+        setInterval(() => {
+            // 只有在切换到下载板块时才高频轮询
+            if(document.getElementById('section-download').classList.contains('hidden') === false) {
+                fetchTasks();
+            }
+        }, 2000);
+
+        // =======================
+        // 解析模拟逻辑
+        // =======================
+        async function parseLink() {
+            const linkInput = document.getElementById('tg-link').value;
+            if(!linkInput) {
+                alert('请输入链接');
+                return;
+            }
+
+            const btn = document.getElementById('parse-btn');
+            const originalHtml = btn.innerHTML;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 解析中...';
+            btn.disabled = true;
+            resetParsedMediaState();
+            
+            try {
+                const response = await fetch('/api/parse', {
+                    method: 'POST',
+                    headers: buildJsonHeaders(),
+                    body: JSON.stringify({link: linkInput})
+                });
+                const data = await response.json();
+                
+                if(data.status === 'success') {
+                    const mediaList = document.getElementById('media-list');
+                    document.getElementById('media-count').innerText = data.media.length;
+                    
+                    data.media.forEach((item, index) => {
+                        parsedMediaData.push(item); // 保存到全局变量供下载使用
+                        
+                        const origSpanId = `span_orig_${item.id}`;
+                        const msgSpanId = `span_msg_${item.id}`;
+                        const durationLabel = item.duration || item.duration_text || item.video_duration || '';
+                        const durationCell = durationLabel
+                            ? `<span class="media-meta-cell" title="${durationLabel}">${durationLabel}</span>`
+                            : `<span class="media-meta-cell placeholder" aria-hidden="true"></span>`;
+                        
+                        mediaList.innerHTML += `
+                            <div class="media-item-card p-3" data-media-card-id="${item.id}" data-selected-name="original" data-selected="true">
+                                <div class="flex items-stretch gap-2.5">
+                                    <div class="media-left-rail">
+                                        <button type="button" class="media-meta-cell toggle active" data-media-toggle onclick="toggleMediaSelection('${item.id}')">${index + 1}</button>
+                                        <span class="media-meta-cell uppercase tracking-wider" title="${item.type}">${item.type}</span>
+                                        <span class="media-meta-cell" title="${item.size}">${item.size}</span>
+                                        ${durationCell}
+                                    </div>
+
+                                    <div class="flex-grow min-w-0">
+                                        <div class="space-y-1.5">
+                                            <button type="button" class="name-line active" data-name-row data-item-id="${item.id}" data-name-type="original" onclick="selectNameRow('${item.id}', 'original')">
+                                                <span class="name-line-meta">原始</span>
+                                                <span id="${origSpanId}" class="name-line-text flex-grow min-w-0 text-left" title="${item.original_name}" onclick="enableInlineEdit(event, '${origSpanId}')">${item.original_name}</span>
+                                                <span class="mini-action-btn primary" onclick="openEditModal(event, '${origSpanId}', document.getElementById('${origSpanId}').innerText)">详细</span>
+                                            </button>
+                                            <button type="button" class="name-line" data-name-row data-item-id="${item.id}" data-name-type="message" onclick="selectNameRow('${item.id}', 'message')">
+                                                <span class="name-line-meta">消息</span>
+                                                <span id="${msgSpanId}" class="name-line-text flex-grow min-w-0 text-left" title="${item.message_name}" onclick="enableInlineEdit(event, '${msgSpanId}')">${item.message_name}</span>
+                                                <span class="mini-action-btn primary" onclick="openEditModal(event, '${msgSpanId}', document.getElementById('${msgSpanId}').innerText)">详细</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        `;
+                    });
+                    
+                    // 显示结果区域
+                    document.getElementById('parse-results').classList.remove('hidden');
+                    updateSelectAllState();
+                } else {
+                    alert(data.message || '解析失败');
+                }
+            } catch (e) {
+                alert('解析失败，请检查网络或后端服务');
+            } finally {
+                btn.innerHTML = originalHtml;
+                btn.disabled = false;
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+        });
+    </script>
+</body>
+</html>

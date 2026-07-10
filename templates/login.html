@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>登录 - TG Downloader</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/@fortawesome/fontawesome-free@6.4.0/css/all.min.css">
+    <script>
+        if (localStorage.getItem('theme') === 'light') {
+            document.documentElement.classList.remove('dark');
+        } else {
+            document.documentElement.classList.add('dark');
+        }
+    </script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background:
+                radial-gradient(circle at top left, rgba(10, 132, 255, 0.14), transparent 30%),
+                radial-gradient(circle at top right, rgba(0, 180, 216, 0.10), transparent 24%),
+                linear-gradient(180deg, #f5f5f7 0%, #edf2ff 100%);
+            color: #1d1d1f;
+            transition: background-color 0.3s ease, color 0.3s ease;
+        }
+        .dark body {
+            background:
+                radial-gradient(circle at top left, rgba(10, 132, 255, 0.12), transparent 30%),
+                radial-gradient(circle at top right, rgba(0, 180, 216, 0.08), transparent 24%),
+                linear-gradient(180deg, #000000 0%, #101827 100%);
+            color: #f5f5f7;
+        }
+        .apple-card {
+            background: rgba(255, 255, 255, 0.84);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border-radius: 28px;
+            border: 1px solid rgba(255, 255, 255, 0.76);
+            box-shadow: 0 18px 48px rgba(15, 23, 42, 0.10);
+        }
+        .dark .apple-card {
+            background: rgba(28, 28, 30, 0.88);
+            border-color: rgba(255, 255, 255, 0.05);
+            box-shadow: 0 18px 48px rgba(0, 0, 0, 0.34);
+        }
+        .apple-input {
+            border-radius: 14px;
+            border: 1px solid #d2d2d7;
+            background-color: rgba(255, 255, 255, 0.9);
+            transition: all 0.2s ease;
+        }
+        .apple-input:focus {
+            outline: none;
+            border-color: #0a84ff;
+            box-shadow: 0 0 0 4px rgba(10, 132, 255, 0.14);
+        }
+        .dark .apple-input {
+            border-color: #3a3a3c;
+            background-color: #2c2c2e;
+            color: #f5f5f7;
+        }
+        .apple-btn {
+            border-radius: 999px;
+            font-weight: 600;
+            transition: all 0.2s ease;
+        }
+        .apple-btn:hover {
+            transform: translateY(-1px);
+        }
+        .subtle-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            border-radius: 999px;
+            padding: 6px 10px;
+            font-size: 11px;
+            line-height: 1;
+            font-weight: 700;
+            background: rgba(10, 132, 255, 0.10);
+            color: #0a84ff;
+        }
+        .dark .subtle-chip {
+            background: rgba(10, 132, 255, 0.16);
+            color: #7cc4ff;
+        }
+        .hint-card {
+            border-radius: 18px;
+            background: rgba(15, 23, 42, 0.04);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+        }
+        .dark .hint-card {
+            background: rgba(255, 255, 255, 0.05);
+            border-color: rgba(255, 255, 255, 0.06);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center px-4 py-10">
+    <div class="apple-card w-full max-w-md p-5 sm:p-7">
+        <div class="flex items-center gap-3 mb-5">
+            <div class="w-12 h-12 rounded-[20px] bg-gradient-to-tr from-[#0088cc] to-[#00aaff] flex items-center justify-center text-white text-lg shadow-sm">
+                <i class="fab fa-telegram-plane"></i>
+            </div>
+            <div>
+                <div class="subtle-chip mb-2"><i class="fas fa-shield-halved"></i> 本地密码登录</div>
+                <h1 class="text-[28px] leading-none font-semibold tracking-tight">TG Downloader</h1>
+                <p id="page-subtitle" class="mt-2 text-[13px] leading-5 text-gray-500 dark:text-gray-400"></p>
+            </div>
+        </div>
+
+        <div id="message-box" class="hidden mb-4 rounded-2xl px-4 py-3 text-sm"></div>
+
+        <div class="hint-card px-4 py-3 mb-4">
+            <p id="page-description" class="text-[13px] leading-5 text-gray-600 dark:text-gray-300"></p>
+        </div>
+
+        <div id="setup-panel" class="space-y-3 hidden">
+            <div>
+                <label class="block mb-2 text-sm font-medium text-gray-600 dark:text-gray-300">设置管理员密码</label>
+                <input id="setup-password-input" type="password" placeholder="至少 8 位，建议更长" class="apple-input w-full px-4 py-3 text-[15px]" autocomplete="new-password">
+            </div>
+            <div>
+                <label class="block mb-2 text-sm font-medium text-gray-600 dark:text-gray-300">再次输入密码</label>
+                <input id="setup-confirm-input" type="password" placeholder="再输入一次确认" class="apple-input w-full px-4 py-3 text-[15px]" autocomplete="new-password">
+            </div>
+            <button id="setup-btn" onclick="setupPassword()" class="apple-btn w-full mt-2 bg-[#0a84ff] text-white px-4 py-3.5 text-[15px] shadow-sm">
+                设置并进入
+            </button>
+        </div>
+
+        <div id="login-panel" class="space-y-3 hidden">
+            <div>
+                <label class="block mb-2 text-sm font-medium text-gray-600 dark:text-gray-300">管理员密码</label>
+                <input id="password-input" type="password" placeholder="输入登录密码" class="apple-input w-full px-4 py-3 text-[15px]" autocomplete="current-password">
+            </div>
+            <button id="password-login-btn" onclick="loginWithPassword()" class="apple-btn w-full mt-2 bg-gray-900 dark:bg-white dark:text-black text-white px-4 py-3.5 text-[15px]">
+                登录
+            </button>
+        </div>
+
+        <p id="attempt-tip" class="mt-5 text-[12px] leading-5 text-gray-500 dark:text-gray-400"></p>
+    </div>
+
+    <script id="auth-state-json" type="application/json">{{ auth_state | tojson }}</script>
+    <script>
+        let authState = JSON.parse(document.getElementById('auth-state-json').textContent);
+
+        function buildJsonHeaders() {
+            return {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': authState.csrf_token,
+            };
+        }
+
+        function showMessage(message, type = 'error') {
+            const box = document.getElementById('message-box');
+            box.classList.remove('hidden', 'bg-red-50', 'text-red-600', 'border', 'border-red-200', 'bg-green-50', 'text-green-600', 'border-green-200');
+            if (type === 'success') {
+                box.classList.add('bg-green-50', 'text-green-600', 'border', 'border-green-200');
+            } else {
+                box.classList.add('bg-red-50', 'text-red-600', 'border', 'border-red-200');
+            }
+            box.textContent = message;
+        }
+
+        function updateAttemptTip() {
+            const tip = document.getElementById('attempt-tip');
+            if (authState.session_secret_ephemeral) {
+                tip.textContent = '当前会话密钥未固定，服务重启后登录状态将失效。建议在环境变量中配置固定密钥。';
+                return;
+            }
+
+            if (authState.setup_required) {
+                tip.textContent = `密码将以安全哈希方式加密存储于本地数据库中。`;
+                return;
+            }
+
+            if (authState.locked) {
+                tip.textContent = `当前设备一小时内已到上限，请在 ${authState.retry_after_seconds} 秒后再试。`;
+                return;
+            }
+
+            tip.textContent = `当前设备一小时内最多输错 ${authState.failure_limit || 5} 次，剩余 ${authState.remaining_attempts} 次。`;
+        }
+
+        function renderPage() {
+            document.getElementById('setup-panel').classList.toggle('hidden', !authState.setup_required);
+            document.getElementById('login-panel').classList.toggle('hidden', authState.setup_required);
+
+            const subtitle = document.getElementById('page-subtitle');
+            const description = document.getElementById('page-description');
+            if (authState.setup_required) {
+                subtitle.textContent = '请设置管理员密码，用于后续登录验证。';
+                description.textContent = '密码将以安全哈希方式加密存储，仅保存在本机，设置后即可通过密码登录。';
+            } else {
+                subtitle.textContent = '请输入管理员密码完成身份验证。';
+                description.textContent = '本系统采用单一密码认证，无需用户名，专为本地网络环境设计。';
+            }
+            updateAttemptTip();
+        }
+
+        function updateAuthStateFromResponse(data) {
+            if (typeof data.remaining_attempts === 'number') {
+                authState.remaining_attempts = data.remaining_attempts;
+            }
+            if (typeof data.retry_after_seconds === 'number') {
+                authState.retry_after_seconds = data.retry_after_seconds;
+                authState.locked = data.retry_after_seconds > 0;
+            }
+            updateAttemptTip();
+        }
+
+        async function setupPassword() {
+            const password = document.getElementById('setup-password-input').value;
+            const confirmPassword = document.getElementById('setup-confirm-input').value;
+            const btn = document.getElementById('setup-btn');
+
+            if (password.length < authState.min_password_length) {
+                showMessage(`密码至少需要 ${authState.min_password_length} 位。`);
+                return;
+            }
+            if (password !== confirmPassword) {
+                showMessage('两次输入的密码不一致，请重新确认。');
+                return;
+            }
+
+            btn.disabled = true;
+            btn.textContent = '设置中...';
+            try {
+                const response = await fetch('/api/auth/setup', {
+                    method: 'POST',
+                    headers: buildJsonHeaders(),
+                    body: JSON.stringify({ password }),
+                });
+                const data = await response.json();
+                if (data.status === 'success') {
+                    window.location.href = '/';
+                    return;
+                }
+                showMessage(data.message || '密码设置失败');
+            } catch (error) {
+                showMessage(`密码设置失败: ${error.message || error}`);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '设置并进入';
+            }
+        }
+
+        async function loginWithPassword() {
+            const password = document.getElementById('password-input').value;
+            const btn = document.getElementById('password-login-btn');
+            if (!password) {
+                showMessage('请输入管理员密码。');
+                return;
+            }
+
+            btn.disabled = true;
+            btn.textContent = '验证中...';
+
+            try {
+                const response = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: buildJsonHeaders(),
+                    body: JSON.stringify({password}),
+                });
+                const data = await response.json();
+                if (data.status === 'success') {
+                    window.location.href = '/';
+                    return;
+                }
+                updateAuthStateFromResponse(data);
+                showMessage(data.message || '登录失败');
+            } catch (error) {
+                showMessage(`登录失败: ${error.message || error}`);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '登录';
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            renderPage();
+            const loginInput = document.getElementById('password-input');
+            const setupPasswordInput = document.getElementById('setup-password-input');
+            const setupConfirmInput = document.getElementById('setup-confirm-input');
+
+            if (loginInput) {
+                loginInput.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter') {
+                        loginWithPassword();
+                    }
+                });
+            }
+
+            [setupPasswordInput, setupConfirmInput].forEach((input) => {
+                if (!input) return;
+                input.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter') {
+                        setupPassword();
+                    }
+                });
+            });
+        });
+    </script>
+</body>
+</html>

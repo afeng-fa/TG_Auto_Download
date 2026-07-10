@@ -1,0 +1,14 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+.mimocode/
+session.session
+session/
+tasks.db
+tasks.db-shm
+tasks.db-wal
+data/
+downloads/
+.env
