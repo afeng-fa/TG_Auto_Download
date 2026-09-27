@@ -828,6 +828,10 @@
                         <i class="fas fa-search"></i> 解析
                     </button>
                 </div>
+
+                <label class="flex items-center gap-1.5 mt-2.5 text-[12px] text-gray-500 cursor-pointer select-none w-max">
+                    <input type="checkbox" id="parse-comments-toggle" class="w-3.5 h-3.5 rounded text-[#0a84ff] focus:ring-[#0a84ff]"> 解析评论
+                </label>
                 
                 <!-- 媒体列表展示 (初始隐藏) -->
                 <div id="parse-results" class="mt-4 hidden">
@@ -1370,7 +1374,10 @@
                 const response = await fetch('/api/parse', {
                     method: 'POST',
                     headers: buildJsonHeaders(),
-                    body: JSON.stringify({link: linkInput})
+                    body: JSON.stringify({
+                        link: linkInput,
+                        include_comments: document.getElementById('parse-comments-toggle').checked
+                    })
                 });
                 const data = await response.json();
                 
@@ -1387,6 +1394,9 @@
                         const durationCell = durationLabel
                             ? `<span class="media-meta-cell" title="${durationLabel}">${durationLabel}</span>`
                             : `<span class="media-meta-cell placeholder" aria-hidden="true"></span>`;
+                        const commentTag = item.source === 'comment'
+                            ? `<span class="media-meta-cell" title="来自评论" style="background:rgba(255,149,0,.14);color:#c2740a;">评论</span>`
+                            : '';
                         
                         mediaList.innerHTML += `
                             <div class="media-item-card p-3" data-media-card-id="${item.id}" data-selected-name="original" data-selected="true">
@@ -1394,6 +1404,7 @@
                                     <div class="media-left-rail">
                                         <button type="button" class="media-meta-cell toggle active" data-media-toggle onclick="toggleMediaSelection('${item.id}')">${index + 1}</button>
                                         <span class="media-meta-cell uppercase tracking-wider" title="${item.type}">${item.type}</span>
+                                        ${commentTag}
                                         <span class="media-meta-cell" title="${item.size}">${item.size}</span>
                                         ${durationCell}
                                     </div>

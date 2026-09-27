@@ -1,16 +1,21 @@
 import os
 import asyncio
 import threading
-from urllib.parse import urlparse
 from telethon import TelegramClient
 from telethon.errors import FloodWaitError
+from telethon.utils import get_peer_id
 from dotenv import load_dotenv
+from comment_utils import collect_comment_messages
+from link_utils import parse_telegram_link
+from media_utils import infer_extension
 from telegram_config import ensure_session_dir, get_session_file_path, load_telegram_config
 
 load_dotenv()
 
 ALBUM_SCAN_BATCH_SIZE = int(os.getenv("ALBUM_SCAN_BATCH_SIZE", "10"))
 ALBUM_SCAN_MAX_MESSAGES = int(os.getenv("ALBUM_SCAN_MAX_MESSAGES", "50"))
+COMMENT_SCAN_LIMIT = int(os.getenv("COMMENT_SCAN_LIMIT", "100"))
+COMMENT_INCLUDE_NESTED = os.getenv("COMMENT_INCLUDE_NESTED", "true").lower() == "true"
 CLIENT_RETRY_KEYWORDS = (
     "disconnect",
     "connection",
@@ -241,28 +246,6 @@ async def call_with_recovery(operation, action_name):
                 raise TelegramOperationError(error, error_type="session_invalid")
 
 
-def parse_telegram_link(link: str):
-    parsed = urlparse(link.strip())
-    path_parts = [part for part in parsed.path.split('/') if part]
-
-    if len(path_parts) < 2:
-        raise ValueError("无效的链接格式")
-
-    try:
-        msg_id = int(path_parts[-1])
-    except ValueError as exc:
-        raise ValueError("无效的消息 ID") from exc
-
-    if path_parts[0] == 'c':
-        if len(path_parts) < 3:
-            raise ValueError("无效的私有频道链接格式")
-        chat_id = int(f"-100{path_parts[1]}")
-    else:
-        chat_id = path_parts[-2]
-
-    return chat_id, msg_id
-
-
 async def collect_grouped_messages(active_client, chat_id, anchor_message):
     grouped_id = getattr(anchor_message, "grouped_id", None)
     if not grouped_id:
@@ -340,12 +323,114 @@ async def collect_grouped_messages(active_client, chat_id, anchor_message):
     return sorted(messages_by_id.values(), key=lambda item: item.id)
 
 
-async def parse_message(link: str):
+def _document_attribute_kinds(document):
+    kinds = []
+    for attr in document.attributes:
+        name = type(attr).__name__
+        if name == "DocumentAttributeVideo":
+            kinds.append("video")
+        elif name == "DocumentAttributeAudio":
+            kinds.append("voice" if getattr(attr, "voice", False) else "audio")
+        elif name == "DocumentAttributeAnimated":
+            kinds.append("animated")
+        elif name == "DocumentAttributeSticker":
+            kinds.append("sticker")
+    return kinds
+
+
+def build_media_item(message, index, total, album_text, raw_chat_id, source="post", comment_id=None):
+    file_ext = "bin"
+    original_name = "unknown"
+    file_size = 0
+    duration_str = ""
+
+    if hasattr(message.media, "document"):
+        doc = message.media.document
+        file_size = doc.size
+        file_name = None
+        for attr in getattr(doc, "attributes", []):
+            if hasattr(attr, "file_name"):
+                file_name = attr.file_name
+            if hasattr(attr, "duration"):
+                duration = attr.duration
+                if duration > 0:
+                    mins, secs = divmod(int(duration), 60)
+                    hours, mins = divmod(mins, 60)
+                    duration_str = f"{hours}:{mins:02d}:{secs:02d}" if hours > 0 else f"{mins:02d}:{secs:02d}"
+        file_ext = infer_extension(
+            file_name=file_name,
+            mime_type=getattr(doc, "mime_type", None),
+            attribute_kinds=_document_attribute_kinds(doc),
+        )
+        original_name = file_name or f"media_{message.id}.{file_ext}"
+    elif hasattr(message.media, "photo"):
+        file_ext = "jpg"
+        original_name = f"photo_{message.id}.jpg"
+        sizes = []
+        for size_item in getattr(message.media.photo, "sizes", []):
+            if hasattr(size_item, "size"):
+                sizes.append(size_item.size)
+            elif hasattr(size_item, "sizes"):
+                sizes.append(max(size_item.sizes) if isinstance(size_item.sizes, list) else 0)
+        file_size = max(sizes) if sizes else 0
+    else:
+        file_ext = infer_extension()
+
+    size_mb = f"{file_size / (1024 * 1024):.1f} MB" if file_size else "Unknown"
+    msg_text = message.text or album_text or ""
+    safe_text = "".join(
+        [c for c in msg_text if c.isalnum() or c in (' ', '_', '-', '，', '。', '！', '？', '\n')]
+    ).strip()
+    safe_text = safe_text.replace('\n', ' ')
+
+    message_name = f"{safe_text}.{file_ext}" if safe_text else f"media_{message.id}.{file_ext}"
+    if total > 1:
+        name_without_ext = message_name.rsplit('.', 1)[0] if '.' in message_name else message_name
+        message_name = f"{name_without_ext}_{index}.{file_ext}"
+
+    item_id = f"tg_comment_{message.id}" if source == "comment" else f"tg_{message.id}"
+    return {
+        "id": item_id,
+        "original_name": original_name,
+        "message_name": message_name,
+        "type": file_ext,
+        "size": size_mb,
+        "duration": duration_str,
+        "raw_msg_id": message.id,
+        "raw_chat_id": raw_chat_id,
+        "source": source,
+        "comment_id": comment_id,
+    }
+
+
+async def resolve_discussion_peer(active_client, message):
+    replies = getattr(message, "replies", None)
+    channel_id = getattr(replies, "channel_id", None) if replies else None
+    if channel_id:
+        try:
+            return await active_client.get_entity(channel_id)
+        except Exception as exc:
+            print(f"获取讨论群失败: {exc}")
+
     try:
-        chat_id, msg_id = parse_telegram_link(link)
+        from telethon.tl.functions.channels import GetFullChannelRequest
+        full = await active_client(GetFullChannelRequest(message.peer_id))
+        linked_chat_id = getattr(full.full_chat, "linked_chat_id", None)
+        if linked_chat_id:
+            return await active_client.get_entity(linked_chat_id)
+    except Exception as exc:
+        print(f"通过 full channel 获取讨论群失败: {exc}")
+
+    return None
+
+
+async def parse_message(link: str, include_comments: bool = False):
+    try:
+        parsed = parse_telegram_link(link)
+        chat_id, msg_id, comment_id = parsed.chat_id, parsed.msg_id, parsed.comment_id
 
         async def fetch_messages(active_client):
-            print(f"Fetching message: chat_id={chat_id}, msg_id={msg_id}")
+            print(f"Fetching message: chat_id={chat_id}, msg_id={msg_id}, comment_id={comment_id}")
             message = await active_client.get_messages(chat_id, ids=msg_id)
 
             if not message:
@@ -362,9 +447,6 @@ async def parse_message(link: str):
                 except Exception as exc:
                     print(f"获取相册消息失败: {exc}")
 
-            if not message.media:
-                return {"status": "error", "message": "该消息不包含任何媒体文件", "error_type": "no_media"}
-
             media_list = []
             album_text = ""
             for album_message in messages_to_process:
@@ -375,64 +457,39 @@ async def parse_message(link: str):
             for index, current_msg in enumerate(messages_to_process, start=1):
                 if not current_msg.media:
                     continue
+                media_list.append(build_media_item(
+                    current_msg, index, len(messages_to_process), album_text, chat_id, source="post"))
 
-                file_ext = "unknown"
-                original_name = "unknown"
-                file_size = 0
-                duration_str = ""
-
-                if hasattr(current_msg.media, 'document'):
-                    doc = current_msg.media.document
-                    file_size = doc.size
-                    for attr in doc.attributes:
-                        if hasattr(attr, 'file_name'):
-                            original_name = attr.file_name
-                            if '.' in original_name:
-                                file_ext = original_name.split('.')[-1]
-                        if hasattr(attr, 'duration'):
-                            duration = attr.duration
-                            if duration > 0:
-                                mins, secs = divmod(int(duration), 60)
-                                hours, mins = divmod(mins, 60)
-                                if hours > 0:
-                                    duration_str = f"{hours}:{mins:02d}:{secs:02d}"
-                                else:
-                                    duration_str = f"{mins:02d}:{secs:02d}"
-                elif hasattr(current_msg.media, 'photo'):
-                    file_ext = "jpg"
-                    original_name = f"photo_{current_msg.id}.jpg"
-                    if hasattr(current_msg.media.photo, 'sizes'):
-                        sizes = []
-                        for size_item in current_msg.media.photo.sizes:
-                            if hasattr(size_item, 'size'):
-                                sizes.append(size_item.size)
-                            elif hasattr(size_item, 'sizes'):
-                                sizes.append(max(size_item.sizes) if isinstance(size_item.sizes, list) else 0)
-                        file_size = max(sizes) if sizes else 0
-
-                size_mb = f"{file_size / (1024 * 1024):.1f} MB" if file_size else "Unknown"
-                msg_text = current_msg.text or album_text or ""
-                safe_text = "".join(
-                    [c for c in msg_text if c.isalnum() or c in (' ', '_', '-', '，', '。', '！', '？', '\n')]
-                ).strip()
-                safe_text = safe_text.replace('\n', ' ')
-
-                message_name = f"{safe_text}.{file_ext}" if safe_text else f"media_{current_msg.id}.{file_ext}"
-
-                if len(messages_to_process) > 1:
-                    name_without_ext = message_name.rsplit('.', 1)[0] if '.' in message_name else message_name
-                    message_name = f"{name_without_ext}_{index}.{file_ext}"
-
-                media_list.append({
-                    "id": f"tg_{current_msg.id}",
-                    "original_name": original_name,
-                    "message_name": message_name,
-                    "type": file_ext,
-                    "size": size_mb,
-                    "duration": duration_str,
-                    "raw_msg_id": current_msg.id,
-                    "raw_chat_id": chat_id
-                })
+            warning = None
+            if comment_id is not None or include_comments:
+                discussion_peer = await resolve_discussion_peer(active_client, message)
+                if discussion_peer is None:
+                    if comment_id is not None:
+                        return {"status": "error", "message": "该消息没有可访问的评论区", "error_type": "no_discussion"}
+                else:
+                    discussion_chat_id = get_peer_id(discussion_peer)
+                    try:
+                        if comment_id is not None:
+                            comment_msg = await active_client.get_messages(discussion_peer, ids=comment_id)
+                            if comment_msg and comment_msg.media:
+                                media_list.append(build_media_item(
+                                    comment_msg, 1, 1, album_text, discussion_chat_id,
+                                    source="comment", comment_id=comment_id))
+                            elif comment_msg is None:
+                                warning = "未找到该评论，可能已删除"
+                        else:
+                            comments = await collect_comment_messages(
+                                active_client, discussion_peer, msg_id,
+                                limit=COMMENT_SCAN_LIMIT, include_nested=COMMENT_INCLUDE_NESTED)
+                            for comment_msg in comments:
+                                media_list.append(build_media_item(
+                                    comment_msg, 1, 1, album_text, discussion_chat_id,
+                                    source="comment", comment_id=comment_msg.id))
+                    except FloodWaitError as exc:
+                        warning = f"获取评论被限流，请稍后再试（{getattr(exc, 'seconds', 0)} 秒）"
+                    except Exception as exc:
+                        print(f"获取评论失败: {exc}")
+                        warning = "部分评论获取失败"
 
             if not media_list:
                 return {
@@ -441,12 +498,17 @@ async def parse_message(link: str):
                     "error_type": "no_media",
                 }
 
-            return {"status": "success", "media": media_list}
+            result = {"status": "success", "media": media_list}
+            if warning:
+                result["warning"] = warning
+            return result
 
         return await call_with_recovery(fetch_messages, "解析消息")
 
     except TelegramOperationError as exc:
         return {"status": "error", "message": exc.message, "error_type": exc.error_type}
+    except ValueError as exc:
+        return {"status": "error", "message": str(exc), "error_type": "invalid_link"}
     except Exception as exc:
         print(f"解析失败: {exc}")
         return {"status": "error", "message": f"解析失败: {exc}", "error_type": "server_error"}

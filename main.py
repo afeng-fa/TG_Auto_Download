@@ -412,6 +412,7 @@ def release_download_target(save_path):
 def parse_link():
     data = request.get_json()
     link = data.get("link", "")
+    include_comments = bool(data.get("include_comments"))
 
     if not link:
         return jsonify({"status": "error", "message": "链接不能为空"})
@@ -444,7 +445,7 @@ def parse_link():
     else:
         try:
             from tg_client import run_async_in_thread
-            result = run_async_in_thread(parse_message(link))
+            result = run_async_in_thread(parse_message(link, include_comments=include_comments))
             return jsonify(result)
         except Exception as e:
             return jsonify({"status": "error", "message": f"解析服务内部错误: {e}", "error_type": "server_error"})
