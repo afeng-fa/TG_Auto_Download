@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -14,6 +15,7 @@ from telegram_config import (
 
 BOOTSTRAP_RETRY_SECONDS = int(os.getenv("BOOTSTRAP_RETRY_SECONDS", "15"))
 CONTAINER_NAME = os.getenv("CONTAINER_NAME", "tg-downloader")
+_child_process = None
 
 
 def log(message):
@@ -37,10 +39,10 @@ def session_file_valid():
 
 def telegram_client_ready():
     try:
-        from tg_client import close_client, ensure_client_ready, run_async_in_thread
+        from tg_client import close_client, ensure_client_ready_smart, run_async_in_thread
 
         try:
-            ready, error = run_async_in_thread(ensure_client_ready(interactive=False, force_recreate=True))
+            ready, error = run_async_in_thread(ensure_client_ready_smart(interactive=False))
         finally:
             run_async_in_thread(close_client())
         return ready, error
@@ -100,17 +102,37 @@ def wait_for_prerequisites():
         return
 
 
+def _forward_signal(signum, _frame):
+    """把 SIGTERM/SIGINT 转发给 Web 服务子进程，让它先断开 Telegram 连接再退出。
+
+    否则容器被直接杀死时，Telegram 服务器端会残留"该 auth key 绑定在旧 IP"的记录，
+    重启后若出口 IP 已变化（代理切换节点），新连接就会触发 auth_key_duplicated。
+    """
+    global _child_process
+    if _child_process is not None and _child_process.poll() is None:
+        log(f"收到信号 {signum}，转发给 Web 服务进程，等待其优雅退出...")
+        try:
+            _child_process.send_signal(signum)
+        except Exception as exc:
+            log(f"转发信号失败: {exc}")
+    else:
+        raise SystemExit(0)
+
+
 def run_web_service():
+    global _child_process
+    signal.signal(signal.SIGTERM, _forward_signal)
+    signal.signal(signal.SIGINT, _forward_signal)
+
     while True:
-        process = subprocess.run([sys.executable, "main.py"], check=False, capture_output=True, text=True)
-        if process.stdout:
-            print(process.stdout, end="", flush=True)
-        if process.stderr:
-            print(process.stderr, end="", file=sys.stderr, flush=True)
-        if process.returncode == 0:
+        process = subprocess.Popen([sys.executable, "main.py"])
+        _child_process = process
+        returncode = process.wait()
+        _child_process = None
+        if returncode == 0:
             return 0
 
-        log(f"Web 服务异常退出，退出码：{process.returncode}")
+        log(f"Web 服务异常退出，退出码：{returncode}")
         log("如果日志里提示 session 无效，请在容器里重新执行一次交互登录：")
         log(f"docker exec -it {CONTAINER_NAME} python generate_session.py")
         time.sleep(BOOTSTRAP_RETRY_SECONDS)

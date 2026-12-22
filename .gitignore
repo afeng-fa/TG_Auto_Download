@@ -15,3 +15,4 @@ data/
 downloads/
 .dbg/
 debug-*.md
+*.tar.gz

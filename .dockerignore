@@ -14,3 +14,13 @@ tasks.db-wal
 data/
 downloads/
 .env
+telegram_config.json
+*.session
+*.session-journal
+*.session-shm
+*.session-wal
+.session_pool_index
+.instance.lock
+.session_login_in_progress
+.dbg/
+debug-*.md

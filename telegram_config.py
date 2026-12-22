@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sqlite3
 
 
@@ -58,6 +59,27 @@ def get_session_file_path():
 
     default_path = CONTAINER_SESSION_FILE if os.path.isdir("/app") else LOCAL_SESSION_FILE
     return os.path.abspath(default_path)
+
+
+def get_session_pool_paths():
+    """主 session 在前，SESSION_FILE_POOL 里的备用 session 在后（去重）。
+
+    同一账号的每份 session 文件是一次独立授权（独立 auth key），
+    Telegram 只要求"同一个 auth key"不能同时从两个 IP 使用，
+    因此多份 session 可以互为备份：当前这份烧掉时切换到下一份。
+    """
+    primary = get_session_file_path()
+    paths = [primary]
+    raw = (os.getenv("SESSION_FILE_POOL") or "").strip()
+    if raw:
+        for token in re.split(r"[\s,;]+", raw):
+            token = token.strip()
+            if not token:
+                continue
+            path = os.path.abspath(token)
+            if path not in paths:
+                paths.append(path)
+    return paths
 
 
 def ensure_session_dir():

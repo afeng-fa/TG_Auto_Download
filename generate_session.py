@@ -1,11 +1,13 @@
 import asyncio
 import os
+import sys
 
 from dotenv import load_dotenv
 from telethon import TelegramClient
 from telegram_config import (
     ensure_session_dir,
     get_config_file_path,
+    get_session_dir,
     get_session_login_lock_path,
     get_temp_session_file_path,
     load_telegram_config,
@@ -55,7 +57,20 @@ def prompt_api_config():
 async def main():
     api_id, api_hash, _ = prompt_api_config()
     session_path = ensure_session_dir()
-    temp_session_path = get_temp_session_file_path()
+
+    if len(sys.argv) > 1:
+        # 用法: python generate_session.py session_b
+        # 备份 session 模式：写入 session/session_b.session，不覆盖主 session。
+        # 同一账号的每份 session 是一次独立授权（独立 auth key），互为备份时不会互相冲突。
+        target = os.path.basename(sys.argv[1])
+        if target.endswith(".session"):
+            target = target[: -len(".session")]
+        session_path = os.path.join(get_session_dir(), f"{target}.session")
+        temp_session_path = os.path.join(get_session_dir(), f"{target}.tmp.session")
+        print(f"备份 session 模式：本次登录结果将写入 {session_path}")
+    else:
+        temp_session_path = get_temp_session_file_path()
+
     lock_path = get_session_login_lock_path()
     verify_client = None
     cleanup_session_artifacts(temp_session_path)
@@ -105,8 +120,21 @@ async def main():
 
         os.replace(temp_session_path, session_path)
 
+        # 新授权已生成：把 session 池下标归零，确保服务优先使用这份最新 session，
+        # 避免之前"全部烧完"轮转留下的下标仍指向旧文件。
+        try:
+            with open(os.path.join(get_session_dir(), ".session_pool_index"), "w", encoding="utf-8") as f:
+                f.write("0")
+        except Exception:
+            pass
+
         print(f"Session 生成成功，当前账号: {me.username or me.first_name}")
         print(f"Session 文件位置: {session_path}")
+        if len(sys.argv) <= 1:
+            print("提示：想准备备份 session（当前这份失效时自动切换、免手动重新登录），可以执行：")
+            print("  python generate_session.py session_b")
+            print("然后在环境里配置 SESSION_FILE_POOL，例如：")
+            print("  SESSION_FILE_POOL=\"/app/session/session.session,/app/session/session_b.session\"")
     finally:
         cleanup_session_artifacts(temp_session_path)
         if os.path.exists(lock_path):

@@ -2,11 +2,15 @@ services:
   tg-downloader:
     image: tg-auto-downloader:latest
     container_name: tg-downloader
+    stop_grace_period: 30s
     ports:
       - "7979:7979"
     environment:
       CONTAINER_NAME: "tg-downloader"
       SESSION_FILE: "/app/session/session.session"
+      # 可选：同账号的备用 session 列表（逗号分隔），当前这份烧掉时自动切换。
+      # 用 `docker exec -it tg-downloader python generate_session.py session_b` 生成备份。
+      # SESSION_FILE_POOL: "/app/session/session.session,/app/session/session_b.session"
       DOWNLOAD_DIR: "downloads"
       DB_PATH: "/app/data/tasks.db"
       DEBUG_MOCK_MODE: "false"

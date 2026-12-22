@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import signal
 import threading
 import time
 import uuid
@@ -552,14 +553,36 @@ async def real_download_task(task_id, chat_id, msg_id, save_name, save_path):
     finally:
         release_download_target(save_path)
 
+def _install_signal_handlers():
+    """收到 SIGTERM/SIGINT 时先断开 Telegram 客户端再退出。
+
+    直接退出会让 Telegram 服务器端残留"该 auth key 绑定在旧 IP"的记录；
+    下次启动若出口 IP 已变（代理切换节点），新连接就会触发 auth_key_duplicated。
+    """
+    def _handle(signum, _frame):
+        name = getattr(signal, "strsignal", lambda s: str(s))(signum)
+        print(f"收到 {name}，正在断开 Telegram 客户端后退出...", flush=True)
+        try:
+            from tg_client import close_client, run_async_in_thread
+            run_async_in_thread(close_client())
+        except Exception as exc:
+            print(f"断开 Telegram 客户端时出错: {exc}", flush=True)
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, _handle)
+    signal.signal(signal.SIGINT, _handle)
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7979))
-    
+    _install_signal_handlers()
+
     if not DEBUG_MOCK_MODE:
         print("正在初始化 Telegram 客户端...")
-        from tg_client import ensure_client_ready, run_async_in_thread
-        initialized, init_error = run_async_in_thread(ensure_client_ready(interactive=False))
+        from tg_client import ensure_client_ready_smart, run_async_in_thread
+        initialized, init_error = run_async_in_thread(ensure_client_ready_smart(interactive=False))
         if not initialized:
-            raise SystemExit(init_error or "Telegram 客户端初始化失败，请先运行 generate_session.py 生成并挂载 session 文件。")
-        
+            message = getattr(init_error, "message", None) or init_error
+            raise SystemExit(message or "Telegram 客户端初始化失败，请先运行 generate_session.py 生成并挂载 session 文件。")
+
     app.run(host="0.0.0.0", port=port, debug=False)

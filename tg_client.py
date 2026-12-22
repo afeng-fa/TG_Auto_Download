@@ -2,13 +2,24 @@ import os
 import asyncio
 import threading
 from telethon import TelegramClient
-from telethon.errors import FloodWaitError
+from telethon.errors import AuthKeyDuplicatedError, FloodWaitError
 from telethon.utils import get_peer_id
 from dotenv import load_dotenv
 from comment_utils import collect_comment_messages
 from link_utils import parse_telegram_link
 from media_utils import infer_extension
-from telegram_config import ensure_session_dir, get_session_file_path, load_telegram_config
+from telegram_config import (
+    ensure_session_dir,
+    get_session_dir,
+    get_session_file_path,
+    get_session_pool_paths,
+    load_telegram_config,
+)
+
+try:
+    import fcntl
+except ImportError:  # Windows 下无 fcntl，跳过实例锁
+    fcntl = None
 
 load_dotenv()
 
@@ -16,6 +27,13 @@ ALBUM_SCAN_BATCH_SIZE = int(os.getenv("ALBUM_SCAN_BATCH_SIZE", "10"))
 ALBUM_SCAN_MAX_MESSAGES = int(os.getenv("ALBUM_SCAN_MAX_MESSAGES", "50"))
 COMMENT_SCAN_LIMIT = int(os.getenv("COMMENT_SCAN_LIMIT", "100"))
 COMMENT_INCLUDE_NESTED = os.getenv("COMMENT_INCLUDE_NESTED", "true").lower() == "true"
+# 连接阶段对"session 被两个 IP 同时使用"的瞬时冲突（如代理出口 IP 切换瞬间）
+# 做断连 + 短退避重试；与 telegram-mcp 启动期容忍冲突的策略一致。
+CONNECT_MAX_ATTEMPTS = max(2, int(os.getenv("TG_CONNECT_MAX_ATTEMPTS", "4")))
+CONFLICT_RETRY_DELAY_CAP = 15
+# 后台健康巡检：空闲期主动发现并重建死连接，避免用户请求时才触发恢复风暴。
+HEALTH_CHECK_INTERVAL = int(os.getenv("TG_HEALTH_CHECK_INTERVAL", "120"))
+DISCONNECT_TIMEOUT = 10.0
 CLIENT_RETRY_KEYWORDS = (
     "disconnect",
     "connection",
@@ -28,6 +46,11 @@ CLIENT_RETRY_KEYWORDS = (
 
 client = None
 client_lock = asyncio.Lock()
+
+_session_pool_paths = None
+_session_pool_index = 0
+_session_lock_handle = None
+_health_monitor_task = None
 
 telethon_loop = asyncio.new_event_loop()
 
@@ -60,11 +83,98 @@ def get_api_credentials():
     return config["api_id"], config["api_hash"], config.get("path")
 
 
+def get_session_pool():
+    global _session_pool_paths
+    if _session_pool_paths is None:
+        _session_pool_paths = get_session_pool_paths()
+    return _session_pool_paths
+
+
+def _session_pool_index_path():
+    return os.path.join(get_session_dir(), ".session_pool_index")
+
+
+def _load_session_pool_index():
+    """跨进程记住当前使用的池下标（bootstrap 预检查轮转过的主服务也要沿用）。"""
+    try:
+        with open(_session_pool_index_path(), "r", encoding="utf-8") as f:
+            return max(0, int(f.read().strip() or 0))
+    except Exception:
+        return 0
+
+
+def _save_session_pool_index(index):
+    try:
+        with open(_session_pool_index_path(), "w", encoding="utf-8") as f:
+            f.write(str(index))
+    except Exception:
+        pass
+
+
+def current_session_path():
+    pool = get_session_pool()
+    index = min(max(_session_pool_index, 0), len(pool) - 1)
+    return pool[index]
+
+
+def rotate_session_pool(reason):
+    """切换到下一份备用 session；全部用尽时返回 None。"""
+    global _session_pool_index
+    pool = get_session_pool()
+    if len(pool) <= 1 or _session_pool_index >= len(pool) - 1:
+        return None
+    _session_pool_index += 1
+    _save_session_pool_index(_session_pool_index)
+    print(f"切换到备用 session（{reason}）：{current_session_path()}")
+    return current_session_path()
+
+
+def _acquire_session_lock():
+    """同机多进程防抢：flock 独占，进程退出自动释放，无残留锁文件问题。"""
+    global _session_lock_handle
+    if _session_lock_handle is not None or fcntl is None:
+        return
+    lock_path = os.path.join(get_session_dir(), ".instance.lock")
+    handle = open(lock_path, "a+")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        raise TelegramOperationError(
+            "同一 session 文件已被本机另一个进程占用（可能重复启动了实例）。"
+            "请先停掉旧进程，或为每个实例配置独立的 session 文件。",
+            error_type="instance_busy",
+        )
+    try:
+        handle.seek(0)
+        handle.truncate()
+        handle.write(f"pid={os.getpid()}\n")
+        handle.flush()
+    except OSError:
+        pass
+    _session_lock_handle = handle
+
+
+def release_session_lock():
+    global _session_lock_handle
+    if _session_lock_handle is not None:
+        try:
+            _session_lock_handle.close()
+        except Exception:
+            pass
+        _session_lock_handle = None
+
+
 def create_client():
     ensure_session_dir()
     api_id, api_hash, _ = get_api_credentials()
+    session_path = current_session_path()
+    session_dir = os.path.dirname(session_path)
+    if session_dir:
+        os.makedirs(session_dir, exist_ok=True)
+    _acquire_session_lock()
     return TelegramClient(
-        get_session_file_path(),
+        session_path,
         api_id,
         api_hash,
         device_model="TG Auto Downloader",
@@ -73,39 +183,73 @@ def create_client():
     )
 
 
+async def _disconnect_client(active_client, timeout=DISCONNECT_TIMEOUT):
+    """确认旧连接彻底关闭后再建新连接，避免两条连接同时持有同一个 auth key。"""
+    if active_client is None:
+        return
+    try:
+        await asyncio.wait_for(active_client.disconnect(), timeout=timeout)
+    except asyncio.TimeoutError:
+        print(f"关闭旧客户端超过 {timeout:.0f} 秒，放弃等待。")
+    except Exception as exc:
+        print(f"关闭旧客户端失败: {exc}")
+    finally:
+        session_close = getattr(getattr(active_client, "session", None), "close", None)
+        if callable(session_close):
+            try:
+                session_close()
+            except Exception:
+                pass
+
+
 async def rebuild_client():
     global client
 
     old_client = client
     client = None
 
-    if old_client is not None:
-        try:
-            await old_client.disconnect()
-        except Exception as exc:
-            print(f"关闭旧客户端失败: {exc}")
+    await _disconnect_client(old_client)
 
     client = create_client()
     return client
+
+
+_session_pool_index = _load_session_pool_index()
 
 
 async def ensure_client_ready(interactive=False, force_recreate=False):
     api_id, api_hash, _ = get_api_credentials()
     if not api_id or not api_hash:
         session_dir = os.path.dirname(get_session_file_path()) or "."
-        return False, (
+        return False, TelegramOperationError(
             f"未检测到 Telegram API 配置，请先运行 generate_session.py 完成初始化。"
-            f" 配置文件会保存到 `{session_dir}`。"
+            f" 配置文件会保存到 `{session_dir}`。",
+            error_type="session_invalid",
         )
 
     async with client_lock:
         return await ensure_client_ready_locked(interactive=interactive, force_recreate=force_recreate)
 
 
+async def ensure_client_ready_smart(interactive=False):
+    """带 session 池轮换：当前 session 永久不可用（冲突/未授权）时自动切换备份重试。"""
+    pool = get_session_pool()
+    error = None
+    for _ in range(len(pool)):
+        ready, error = await ensure_client_ready(interactive=interactive, force_recreate=True)
+        if ready:
+            return True, None
+        error_type = getattr(error, "error_type", None)
+        if error_type in {"session_conflict", "session_invalid"} and rotate_session_pool(error_type or "session 不可用"):
+            continue
+        return False, error
+    return False, error
+
+
 async def ensure_client_ready_locked(interactive=False, force_recreate=False):
     global client
 
-    for attempt in range(3):
+    for attempt in range(CONNECT_MAX_ATTEMPTS):
         try:
             if client is None or force_recreate or attempt > 0:
                 await rebuild_client()
@@ -118,26 +262,111 @@ async def ensure_client_ready_locked(interactive=False, force_recreate=False):
 
             me = await client.get_me()
             if me is None:
-                await client.disconnect()
-                return False, "当前 Telegram session 未授权，请重新生成 session 文件。"
+                await _disconnect_client(client)
+                client = None
+                return False, TelegramOperationError(
+                    "当前 Telegram session 未授权，请重新生成 session 文件。",
+                    error_type="session_invalid",
+                )
 
             print(f"Telegram Client Ready: {me.username or me.first_name}")
+            _schedule_health_monitor()
             return True, None
+        except AuthKeyDuplicatedError as exc:
+            # 同一 session 被两个 IP 同时使用（常见于代理出口 IP 切换瞬间）。
+            # 断开旧连接后短退避重试，等服务器端旧连接记录失效；这是瞬时冲突的正常恢复路径。
+            if attempt >= CONNECT_MAX_ATTEMPTS - 1:
+                print(f"Telegram session 冲突持续未恢复: {exc}")
+                return False, TelegramOperationError(
+                    "Telegram session 冲突：同一 session 正被两个不同 IP 同时使用，多次重试仍未恢复。"
+                    "请检查是否有重复实例或其他设备在使用同一 session；必要时重新生成 session 文件。",
+                    error_type="session_conflict",
+                )
+            delay = min(2 ** (attempt + 1), CONFLICT_RETRY_DELAY_CAP)
+            print(
+                f"Telegram session 冲突（出口 IP 可能刚切换），{delay} 秒后重试"
+                f"（第 {attempt + 1}/{CONNECT_MAX_ATTEMPTS} 次）: {exc}"
+            )
+            await _disconnect_client(client)
+            client = None
+            await asyncio.sleep(delay)
+        except TelegramOperationError as exc:
+            if exc.error_type == "instance_busy" or attempt >= CONNECT_MAX_ATTEMPTS - 1:
+                return False, exc
+            delay = min(2 ** attempt, 3)
+            print(
+                f"Telegram 客户端状态异常，{delay} 秒后重建重试"
+                f"（第 {attempt + 1}/{CONNECT_MAX_ATTEMPTS} 次）: {exc.message}"
+            )
+            await _disconnect_client(client)
+            client = None
+            await asyncio.sleep(delay)
         except Exception as exc:
-            if attempt == 2:
+            if attempt >= CONNECT_MAX_ATTEMPTS - 1:
                 print(f"Telegram 客户端初始化失败: {exc}")
-                return False, f"Telegram 客户端初始化失败: {exc}"
+                # 网络类失败（DNS/超时/断连）不代表 session 本身有问题，
+                # 避免 ensure_client_ready_smart 因此白白轮换新 session。
+                error_type = "network_error" if should_retry(exc) else "session_invalid"
+                return False, TelegramOperationError(
+                    f"Telegram 客户端初始化失败: {exc}",
+                    error_type=error_type,
+                    retryable=error_type == "network_error",
+                )
 
-            print(f"Telegram 客户端状态异常，正在重建后重试: {exc}")
-            await asyncio.sleep(min(2 ** attempt, 3))
+            delay = min(2 ** attempt, 3)
+            print(
+                f"Telegram 客户端状态异常，{delay} 秒后重建重试"
+                f"（第 {attempt + 1}/{CONNECT_MAX_ATTEMPTS} 次）: {exc}"
+            )
+            await _disconnect_client(client)
+            client = None
+            await asyncio.sleep(delay)
+
+
+def _schedule_health_monitor():
+    global _health_monitor_task
+    if HEALTH_CHECK_INTERVAL <= 0:
+        return
+    if _health_monitor_task is not None and not _health_monitor_task.done():
+        return
+    try:
+        _health_monitor_task = asyncio.ensure_future(_health_monitor_loop())
+    except RuntimeError:
+        pass
+
+
+async def _health_monitor_loop():
+    """空闲期巡检：连接死了尽早重建，避免用户提交下载时才撞上死连接。"""
+    while True:
+        await asyncio.sleep(HEALTH_CHECK_INTERVAL)
+        async with client_lock:
+            active = client
+            if active is None:
+                continue
+            try:
+                if not active.is_connected():
+                    raise ConnectionError("客户端未连接")
+                await asyncio.wait_for(active.get_me(), timeout=20)
+            except Exception as exc:
+                print(f"健康巡检失败，正在重建客户端: {exc}")
+                try:
+                    await rebuild_client()
+                    if not client.is_connected():
+                        await client.connect()
+                    await asyncio.wait_for(client.get_me(), timeout=20)
+                    print("健康巡检重建成功。")
+                except Exception as exc2:
+                    print(f"健康巡检重建失败，等待下次巡检或用户请求时恢复: {exc2}")
+                    await _disconnect_client(client)
+                    client = None
 
 
 async def init_client(interactive=False):
-    ready, error = await ensure_client_ready(interactive=interactive)
+    ready, error = await ensure_client_ready_smart(interactive=interactive)
     if ready:
         return True
 
-    print(error)
+    print(getattr(error, "message", error))
     return False
 
 
@@ -145,11 +374,10 @@ async def close_client():
     global client
 
     async with client_lock:
-        if client is not None:
-            try:
-                await client.disconnect()
-            finally:
-                client = None
+        active = client
+        client = None
+        await _disconnect_client(active)
+        release_session_lock()
 
 
 def should_retry(exc):
@@ -174,6 +402,14 @@ def classify_operation_exception(exc, action_name):
         else:
             message = "Telegram 当前限流，请稍后再试。"
         return TelegramOperationError(message, error_type="rate_limited")
+
+    if isinstance(exc, AuthKeyDuplicatedError):
+        return TelegramOperationError(
+            "Telegram session 冲突：同一 session 被两个不同 IP 同时使用，正在自动重试；"
+            "若持续出现请检查重复实例，或重新生成 session 文件。",
+            error_type="session_conflict",
+            retryable=True,
+        )
 
     exc_name = type(exc).__name__
     if exc_name in {"ChannelPrivateError", "ChatAdminRequiredError", "UserNotParticipantError"}:
@@ -226,16 +462,37 @@ def classify_operation_exception(exc, action_name):
 
 
 async def call_with_recovery(operation, action_name):
-    ready, error = await ensure_client_ready(interactive=False)
+    ready, error = await ensure_client_ready_smart(interactive=False)
     if not ready:
-        raise TelegramOperationError(error, error_type="session_invalid")
+        raise error if isinstance(error, TelegramOperationError) else TelegramOperationError(
+            error, error_type="session_invalid"
+        )
 
+    conflict_retry_done = False
     for attempt in range(3):
         try:
             return await operation(client)
         except Exception as exc:
             classified_error = classify_operation_exception(exc, action_name)
+            if classified_error.error_type == "session_conflict" and not conflict_retry_done:
+                # 冲突在 ensure_client_ready 内部已重试多次；这里再给一次重建机会，
+                # 仍失败则轮换到备用 session 后整体重试一次。
+                conflict_retry_done = True
+                await asyncio.sleep(1)
+                ready, error = await ensure_client_ready_smart(interactive=False)
+                if ready:
+                    try:
+                        return await operation(client)
+                    except Exception:
+                        pass  # 再次失败则落入下方统一的重试/轮换/报错逻辑
+                else:
+                    raise error if isinstance(error, TelegramOperationError) else classified_error
+
             if not classified_error.retryable or attempt == 2:
+                if classified_error.error_type in {"session_conflict", "session_invalid"}:
+                    if rotate_session_pool(classified_error.error_type):
+                        await asyncio.sleep(1)
+                        return await call_with_recovery(operation, action_name)
                 raise classified_error
 
             wait_seconds = min(2 ** attempt, 3)
@@ -243,7 +500,9 @@ async def call_with_recovery(operation, action_name):
             await asyncio.sleep(wait_seconds)
             ready, error = await ensure_client_ready(interactive=False, force_recreate=True)
             if not ready:
-                raise TelegramOperationError(error, error_type="session_invalid")
+                raise error if isinstance(error, TelegramOperationError) else TelegramOperationError(
+                    error, error_type="session_invalid"
+                )
 
 
 async def collect_grouped_messages(active_client, chat_id, anchor_message):
